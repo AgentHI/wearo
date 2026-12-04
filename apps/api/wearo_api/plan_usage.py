@@ -76,7 +76,11 @@ def usage_snapshot(
     remaining = None if preview_limit is None else max(preview_limit - previews_used, 0)
     after = None if action_cost is None else max(token_balance - action_cost, 0)
     average_tokens = tokens_used / previews_used if previews_used > 0 else None
-    estimates = int(token_balance // average_tokens) if average_tokens else None
+    # A new workspace has no completed try-ons from which to calculate an
+    # historical average. Its active action price is still a reliable rate
+    # for showing the capacity purchased with the current balance.
+    estimate_rate = average_tokens or action_cost
+    estimates = int(token_balance // estimate_rate) if estimate_rate else None
     average_hourly = previews_used / reporting_hours if reporting_hours else None
     average_daily = average_hourly * 24 if average_hourly is not None else None
     return UsageSnapshot(

@@ -103,7 +103,7 @@ function paymentsView(pathname) {
   const title = audience === "b2c" ? "B2C payments" : "B2B payments";
   const description = audience === "b2c"
     ? "Consumer package purchases and the tokens credited after successful payment."
-    : "Business token-package collections, invoices, and the tokens credited to organizations.";
+    : "Business platform-fee and bulk try-on collections, invoices, and payment outcomes.";
   const metricLabels = ["Total collected", "Successful payments", "Pending payments", "Failed / refunded", "Average payment", "Tokens credited"];
   return `<section class="admin-payments" data-payment-audience="${audience}">
     <nav class="admin-payment-tabs" aria-label="Payment audience"><a class="admin-route-link" href="/admin/payments/b2c" ${audience === "b2c" ? 'aria-current="page"' : ""}>B2C payments</a><a class="admin-route-link" href="/admin/payments/b2b" ${audience === "b2b" ? 'aria-current="page"' : ""}>B2B payments</a></nav>
@@ -115,17 +115,19 @@ function paymentsView(pathname) {
       <button class="button button--primary" type="submit">Apply filters</button>
     </form>
     <div id="admin-payment-report-summary" class="admin-stat-grid admin-payment-summary" aria-live="polite">${metricLabels.map((label) => `<article class="is-loading"><span>${label}</span><strong>—</strong><small>Loading report</small></article>`).join("")}</div>
+    ${audience === "b2b" ? '<section class="admin-revenue-dashboard"><div class="admin-section-heading"><div><p class="eyebrow">Revenue</p><h2>Platform revenue</h2><p>Confirmed B2B collections, pending amounts, and estimated margin.</p></div></div><form id="admin-revenue-filter" class="admin-filters"><label>From<input name="dateFrom" type="date" required /></label><label>To<input name="dateTo" type="date" required /></label><label>Organization<select name="tenantId"><option value="">All organizations</option></select></label><button class="button button--primary">Apply filters</button></form><div id="admin-revenue-metrics" class="admin-platform-metrics" aria-live="polite">Loading revenue…</div></section>' : ""}
     <section class="admin-payment-transactions"><div class="admin-section-heading"><div><p class="eyebrow">Transactions</p><h2>Payment activity</h2></div><span>Latest payment activity in the selected period</span></div><div id="admin-payment-report-list" class="admin-data-panel" aria-live="polite"><div class="admin-loading-state"><span></span><strong>Loading payments</strong></div></div></section>
   </section>`;
 }
 
 function pricingSettingsView() {
   const businessTypes = '<option value="">All business types</option><option value="BOUTIQUE">Boutique</option><option value="CLOTHING_RETAILER">Clothing retailer</option><option value="JEWELLERY_RETAILER">Jewellery retailer</option><option value="ENTERPRISE_CHAIN">Enterprise chain</option><option value="OTHER">Other</option>';
-  return `<section class="admin-data-panel admin-retail-pricing"><div><p class="eyebrow">Website price</p><h2>Publish retail try-on price</h2><p>Set the rupee price shown in B2C and B2B. This does not change existing action rates, wallets, plans, packages, or past transactions.</p></div><form id="retail-tryon-price-form"><label>Price per try-on (INR)<input name="price" type="number" min="0.20" max="100000" step="0.20" required placeholder="3.00" /></label><div class="admin-retail-pricing__preview"><small>Automatic conversion</small><strong id="retail-token-preview">Enter a price</strong><span>(price × 10) ÷ 2</span></div><label>Reason for publishing<input name="reason" required maxlength="500" placeholder="Approved retail price" /></label><button class="button button--primary">Publish website price</button><p class="form-status" role="status" aria-live="polite"></p></form><div id="admin-retail-pricing-current" class="admin-retail-pricing__current" aria-live="polite">Loading current website price…</div></section>
+  const platformFeeBusinessTypes = '<option value="" disabled selected>Select business type</option><option value="BOUTIQUE">Boutique</option><option value="CLOTHING_RETAILER">Clothing retailer</option><option value="JEWELLERY_RETAILER">Jewellery retailer</option><option value="ENTERPRISE_CHAIN">Enterprise chain</option><option value="OTHER">Other</option>';
+  return `<header class="admin-pricing-audience__heading admin-pricing-audience__heading--b2c"><p class="eyebrow">B2C billing &amp; pricing</p><h2>Consumer try-on packages</h2><p>Manage consumer pricing and review the packages already available on the website.</p></header><section class="admin-data-panel admin-retail-pricing"><div><p class="eyebrow">Website price</p><h2>Publish retail try-on price</h2><p>Set the rupee price shown to B2C consumers. This does not change existing packages or past transactions.</p></div><form id="retail-tryon-price-form"><label>Price per try-on (INR)<input name="price" type="number" min="0.20" max="100000" step="0.20" required placeholder="3.00" /></label><div class="admin-retail-pricing__preview"><small>Automatic conversion</small><strong id="retail-token-preview">Enter a price</strong><span>(price × 10) ÷ 2</span></div><label>Reason for publishing<input name="reason" required maxlength="500" placeholder="Approved retail price" /></label><button class="button button--primary">Publish website price</button><p class="form-status" role="status" aria-live="polite"></p></form><div id="admin-retail-pricing-current" class="admin-retail-pricing__current" aria-live="polite">Loading current website price…</div></section>
   <section class="admin-data-panel admin-retail-package"><div><p class="eyebrow">B2C packages</p><h2 id="retail-package-form-title">Create try-on package</h2><p>The package receives 5 tokens for every ₹1 before tax. Estimated try-ons use the currently published tokens-per-try-on rate.</p></div><form id="retail-tryon-package-form"><label>Package name<input name="name" required maxlength="80" placeholder="Starter" /></label><label>Minimum amount before tax (INR)<input name="amount" type="number" min="0.20" max="10000000" step="0.20" required placeholder="100.00" /></label><label>GST rate (%)<input name="gst" type="number" min="0" max="100" step="0.01" value="18" required /></label><div class="admin-retail-pricing__preview"><small>Automatic package calculation</small><strong id="retail-package-preview">Enter a minimum amount</strong><span>5 tokens per ₹1 before tax · try-ons use the published token rate</span></div><label>Reason for change<input name="reason" required maxlength="500" placeholder="Approved B2C package" /></label><div class="form-actions"><button id="retail-package-submit" class="button button--primary admin-action-with-icon"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Create package</span></button><button id="retail-package-cancel-edit" class="button button--quiet admin-action-with-icon" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg><span>Cancel edit</span></button></div><p class="form-status" role="status" aria-live="polite"></p></form><div id="admin-retail-package-list" class="admin-retail-pricing__current" aria-live="polite">Loading packages…</div></section>
-  <section class="admin-revenue-dashboard"><h2>Platform revenue</h2><form id="admin-revenue-filter" class="admin-filters"><label>From<input name="dateFrom" type="date" required /></label><label>To<input name="dateTo" type="date" required /></label><label>Organization<select name="tenantId"><option value="">All organizations</option></select></label><button class="button button--primary">Apply filters</button></form><div id="admin-revenue-metrics" class="admin-platform-metrics" aria-live="polite">Loading revenue…</div><p class="field-help">Received revenue includes completed payments only. Pending collections are shown separately. Estimated AI cost and margin use the configured cost per generation attempt; actual recorded provider costs are shown independently.</p></section>
-  <div class="admin-pricing-grid"><form id="pricing-settings-form" class="admin-data-panel"><h2>Platform subscription pricing</h2><label>Plan code<input name="planCode" required maxlength="40" /></label><label>Business type<select name="businessType">${businessTypes}</select></label><label>Monthly fee (INR)<input name="monthlyFee" type="number" min="0" step="0.01" required /></label><label>Tokens per try-on<input name="tryOnCost" type="number" min="1" required /></label><label>Free trial tokens<input name="trialTokens" type="number" min="0" required /></label><label>Trial duration (days)<input name="trialDays" type="number" min="1" max="365" required /></label><label>Payment grace period (days)<input name="graceDays" type="number" min="0" max="90" required /></label><label>GST / tax rate (%)<input name="gst" type="number" min="0" max="100" step="0.01" required /></label><label>Reason for pricing change<input name="reason" required maxlength="500" /></label><button class="button button--primary">Publish pricing</button><p class="form-status" role="status"></p></form>
-  <form id="token-package-form" class="admin-data-panel"><h2>Create or replace token package</h2><label>Package code<input name="code" required maxlength="40" /></label><label>Business type<select name="businessType">${businessTypes}</select></label><label>Purchased tokens<input name="purchased" type="number" min="1" required /></label><label>Bonus tokens<input name="promo" type="number" min="0" required /></label><label>Package price (INR)<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>Bulk discount (%)<input name="discount" type="number" min="0" max="100" step="0.01" required /></label><label>GST / tax rate (%)<input name="gst" type="number" min="0" max="100" step="0.01" required /></label><label>Reason for package change<input name="reason" required maxlength="500" /></label><button class="button button--primary">Publish package</button><p class="form-status" role="status"></p></form></div><section class="admin-pricing-current"><h2>Current pricing</h2><div id="admin-pricing-current" class="admin-data-panel">Loading pricing…</div></section>`;
+  <header class="admin-pricing-audience__heading admin-pricing-audience__heading--b2b"><p class="eyebrow">B2B billing &amp; pricing</p><h2>Postpaid platform fees and prepaid try-ons</h2><p>Publish one active per-store platform fee and one prepaid try-on price for each business type.</p></header>
+  <div class="admin-pricing-grid"><div class="admin-platform-fee-column"><form id="pricing-settings-form" class="admin-data-panel"><h2>Postpaid platform fee</h2><p>Businesses are invoiced monthly, prorated for each store’s active dates. GST is added to the invoice.</p><label>Plan code<input name="planCode" required maxlength="40" /></label><label>Business type<select name="businessType" required>${platformFeeBusinessTypes}</select></label><label>Monthly platform fee per active store (INR)<input name="monthlyFee" type="number" min="0" step="0.01" required /></label><div class="admin-retail-pricing__preview"><small>One-time onboarding bonus</small><strong id="trial-tryon-preview">Enter a per-store fee</strong><span>Granted once when a business is onboarded; it does not expire.</span></div><label>Payment grace period (days)<input name="graceDays" type="number" min="0" max="90" required /></label><label>GST / tax rate (%)<input name="gst" type="number" min="0" max="100" step="0.01" required /></label><label>Reason for pricing change<input name="reason" required maxlength="500" /></label><button class="button button--primary">Publish platform fee</button><p class="form-status" role="status"></p></form><section class="admin-pricing-current"><h2>Current platform fees</h2><div id="admin-pricing-current" class="admin-data-panel">Loading pricing…</div></section></div>
+  <form id="b2b-tryon-price-form" class="admin-data-panel"><h2>Prepaid try-on price</h2><p>Businesses buy try-ons separately. Credits carry forward and are not tied to a platform-fee invoice.</p><label>Business type<select name="businessType" required>${platformFeeBusinessTypes}</select></label><label>Price per try-on (INR)<input name="price" type="number" min="0.01" step="0.01" required /></label><label>GST / tax rate (%)<input name="gst" type="number" min="0" max="100" step="0.01" value="18" required /></label><label>Reason for pricing change<input name="reason" required maxlength="500" /></label><button class="button button--primary">Publish try-on price</button><p class="form-status" role="status"></p><div id="b2b-tryon-price-current" class="admin-retail-pricing__current" aria-live="polite">Loading published try-on prices…</div></form></div>`;
 }
 
 function tryOnOperationsView() {
@@ -549,11 +551,95 @@ function attachRealtimeDashboard(root) {
 
 async function loadPricing(root) {
   const panel = root.querySelector("#admin-pricing-current");
-  const response = await fetch(`${API_ROOT}/admin/pricing`, { credentials: "same-origin" });
+  const response = await fetch(`${API_ROOT}/admin/pricing`, { credentials: "same-origin", cache: "no-store" });
   if (response.status === 401) return redirect("/admin");
   if (!response.ok) return void (panel.textContent = "Pricing could not be loaded.");
   const data = await response.json();
-  panel.innerHTML = `<h3>Plans</h3>${data.settings.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Plan</th><th>Business type</th><th>Monthly fee</th><th>Try-on cost</th><th>Trial</th><th>Grace</th><th>GST</th></tr></thead><tbody>${data.settings.map((item) => `<tr><td>${escapeHtml(item.plan_code)}</td><td>${escapeHtml(displayEnum(item.business_type || "All"))}</td><td>₹${(Number(item.monthly_fee_minor) / 100).toFixed(2)}</td><td>${escapeHtml(item.try_on_token_cost)} tokens</td><td>${escapeHtml(item.free_trial_tokens)} tokens / ${escapeHtml(item.trial_duration_days)} days</td><td>${escapeHtml(item.payment_grace_days)} days</td><td>${(Number(item.gst_basis_points) / 100).toFixed(2)}%</td></tr>`).join("")}</tbody></table></div>` : "<p>No platform pricing configured.</p>"}<h3>Token packages</h3>${data.token_packages.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Package</th><th>Business type</th><th>Tokens</th><th>Price</th><th>Discount</th><th>GST</th></tr></thead><tbody>${data.token_packages.map((item) => `<tr><td>${escapeHtml(item.code)}</td><td>${escapeHtml(displayEnum(item.business_type || "All"))}</td><td>${escapeHtml(Number(item.purchased_tokens) + Number(item.promo_tokens))}</td><td>₹${(Number(item.amount_minor) / 100).toFixed(2)}</td><td>${(Number(item.discount_basis_points) / 100).toFixed(2)}%</td><td>${(Number(item.tax_rate_basis_points) / 100).toFixed(2)}%</td></tr>`).join("")}</tbody></table></div>` : "<p>No token packages configured.</p>"}`;
+  panel.innerHTML = `<h3>Postpaid platform fees</h3>${data.settings.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Plan</th><th>Business type</th><th>Monthly fee / active store</th><th>Onboarding bonus</th><th>Grace</th><th>GST</th></tr></thead><tbody>${data.settings.map((item) => `<tr><td>${escapeHtml(item.plan_code)}</td><td>${escapeHtml(displayEnum(item.business_type || "All"))}</td><td>₹${(Number(item.monthly_fee_minor) / 100).toFixed(2)}</td><td>${escapeHtml(item.free_trial_try_ons ?? Math.floor(Number(item.free_trial_tokens) / Math.max(Number(item.try_on_token_cost), 1)))} try-ons</td><td>${escapeHtml(item.payment_grace_days)} days</td><td>${(Number(item.gst_basis_points) / 100).toFixed(2)}%</td></tr>`).join("")}</tbody></table></div>` : "<p>No business platform fees configured.</p>"}`;
+  const tryonPanel = root.querySelector("#b2b-tryon-price-current");
+  if (tryonPanel) {
+    tryonPanel.innerHTML = data.b2b_tryon_prices?.length
+      ? `<strong>Published prices</strong>${data.b2b_tryon_prices.map((item) => `<p>${escapeHtml(displayEnum(item.business_type))}: ₹${(Number(item.price_minor) / 100).toFixed(2)} per try-on + ${(Number(item.gst_basis_points) / 100).toFixed(2)}% GST</p>`).join("")}`
+      : "No B2B try-on price published yet.";
+  }
+  const plansTable = panel.querySelector("table");
+  const plansHeader = plansTable?.querySelector("thead tr");
+  if (plansTable && plansHeader) {
+    const actionsHeading = document.createElement("th");
+    actionsHeading.textContent = "Actions";
+    plansHeader.append(actionsHeading);
+    data.settings.forEach((item, index) => {
+      const row = plansTable.querySelectorAll("tbody tr")[index];
+      if (!row) return;
+      const actions = document.createElement("td");
+      const actionGroup = document.createElement("div");
+      actionGroup.className = "admin-plan-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "admin-icon-action";
+      edit.setAttribute("aria-label", `Edit ${item.plan_code}`);
+      edit.title = "Edit platform fee";
+      edit.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>';
+      edit.addEventListener("click", () => {
+        const form = root.querySelector("#pricing-settings-form");
+        if (!form) return;
+        form.dataset.editingPricingId = item.pricing_id;
+        form.elements.planCode.value = item.plan_code;
+        form.elements.businessType.value = item.business_type;
+        form.elements.monthlyFee.value = (Number(item.monthly_fee_minor) / 100).toFixed(2);
+        form.elements.graceDays.value = item.payment_grace_days;
+        form.elements.gst.value = (Number(item.gst_basis_points) / 100).toFixed(2);
+        form.querySelector("h2").textContent = "Edit postpaid platform fee";
+        form.querySelector("button[type='submit']").textContent = "Save changes";
+        form.elements.monthlyFee.dispatchEvent(new Event("input"));
+        let cancel = form.querySelector("#pricing-settings-cancel");
+        if (!cancel) {
+          cancel = document.createElement("button");
+          cancel.id = "pricing-settings-cancel";
+          cancel.type = "button";
+          cancel.className = "button button--quiet";
+          cancel.textContent = "Cancel edit";
+          form.querySelector("button[type='submit']")?.insertAdjacentElement("afterend", cancel);
+          cancel.addEventListener("click", () => {
+            form.reset();
+            delete form.dataset.editingPricingId;
+            form.querySelector("h2").textContent = "Postpaid platform fee";
+            form.querySelector("button[type='submit']").textContent = "Publish pricing";
+            cancel.hidden = true;
+          });
+        }
+        cancel.hidden = false;
+        form.querySelector(".form-status").textContent = "Editing this published plan. Saving creates a new audited version.";
+        form.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "admin-icon-action admin-icon-action--delete";
+      remove.setAttribute("aria-label", `Delete ${item.plan_code}`);
+      remove.title = "Delete platform fee";
+      remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2m-9 0 1 14h8l1-14M10 10v6m4-6v6"/></svg>';
+      remove.addEventListener("click", async () => {
+        const confirmed = await wearoConfirm({ eyebrow: "B2B platform fees", title: `Delete ${item.plan_code}?`, message: "This fee will no longer be available to businesses. Existing payments and billing history are retained.", note: "This action retires the published plan instead of erasing its financial records.", confirmLabel: "Delete plan" });
+        if (!confirmed) return;
+        const response = await fetch(`${API_ROOT}/admin/pricing/settings/${encodeURIComponent(item.pricing_id)}`, { method: "DELETE", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "Retired by super admin from the B2B pricing console." }) });
+        const result = await response.json();
+        if (!response.ok) return void wearoAlert({ title: "Plan was not deleted", message: result.message || "Try again." });
+        const form = root.querySelector("#pricing-settings-form");
+        if (form?.dataset.editingPricingId === item.pricing_id) {
+          form.reset();
+          delete form.dataset.editingPricingId;
+          form.querySelector("h2").textContent = "Postpaid platform fee";
+          form.querySelector("button[type='submit']").textContent = "Publish pricing";
+          const cancel = form.querySelector("#pricing-settings-cancel");
+          if (cancel) cancel.hidden = true;
+        }
+        await loadPricing(root);
+      });
+      actionGroup.append(edit, remove);
+      actions.append(actionGroup);
+      row.append(actions);
+    });
+  }
 }
 
 function attachPricingControls(root) {
@@ -563,6 +649,55 @@ function attachPricingControls(root) {
   const packageForm = root.querySelector("#retail-tryon-package-form");
   const packagePreview = root.querySelector("#retail-package-preview");
   const packageList = root.querySelector("#admin-retail-package-list");
+  const packageTile = packageForm.closest(".admin-retail-package");
+  const publishedPackageHeading = document.createElement("div");
+  publishedPackageHeading.className = "admin-retail-package__published-heading";
+  publishedPackageHeading.innerHTML = "<p class=\"eyebrow\">Published B2C packages</p><h2>Already published packages</h2><p>These packages are currently shown to consumers. You can edit or remove them below.</p>";
+  if (packageTile) {
+    const publishedPackageTile = document.createElement("section");
+    publishedPackageTile.className = "admin-data-panel admin-retail-package admin-retail-package--published";
+    publishedPackageTile.append(publishedPackageHeading, packageList);
+    packageTile.before(publishedPackageTile);
+    packageTile.classList.add("admin-retail-package--create");
+    const createEyebrow = packageTile.querySelector(".eyebrow");
+    if (createEyebrow) createEyebrow.textContent = "Create B2C package";
+  }
+  const b2cHeading = root.querySelector(".admin-pricing-audience__heading--b2c");
+  const b2bHeading = root.querySelector(".admin-pricing-audience__heading--b2b");
+  if (b2cHeading && b2bHeading) {
+    root.querySelector(".admin-pricing-grid")?.classList.add("admin-platform-fee-grid");
+    root.querySelector("#pricing-settings-form")?.classList.add("admin-platform-fee-form");
+    root.querySelector(".admin-pricing-current")?.classList.add("admin-platform-fee-current");
+    const b2cPanels = [
+      b2cHeading,
+      b2cHeading.nextElementSibling,
+      b2cHeading.nextElementSibling?.nextElementSibling,
+      b2cHeading.nextElementSibling?.nextElementSibling?.nextElementSibling,
+    ].filter(Boolean);
+    const b2bPanels = [
+      b2bHeading,
+      b2bHeading.nextElementSibling,
+      b2bHeading.nextElementSibling?.nextElementSibling,
+      b2bHeading.nextElementSibling?.nextElementSibling?.nextElementSibling,
+    ].filter(Boolean);
+    const tabs = document.createElement("nav");
+    tabs.className = "admin-pricing-tabs";
+    tabs.setAttribute("aria-label", "Billing and pricing audience");
+    tabs.innerHTML = '<button type="button" data-pricing-tab="b2c" aria-pressed="true">B2C</button><button type="button" data-pricing-tab="b2b" aria-pressed="false">B2B</button>';
+    const showAudience = (audience) => {
+      b2cPanels.forEach((panel) => { panel.hidden = audience !== "b2c"; });
+      b2bPanels.forEach((panel) => { panel.hidden = audience !== "b2b"; });
+      tabs.querySelectorAll("[data-pricing-tab]").forEach((tab) => {
+        tab.setAttribute("aria-pressed", String(tab.dataset.pricingTab === audience));
+      });
+    };
+    tabs.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-pricing-tab]");
+      if (tab) showAudience(tab.dataset.pricingTab);
+    });
+    b2cHeading.before(tabs);
+    showAudience("b2c");
+  }
   let currentTokensPerTryOn = 0;
   let retailPackages = [];
   let editingPackageId = null;
@@ -665,38 +800,63 @@ function attachPricingControls(root) {
       : result.message || "Package could not be created.";
     if (response.ok) { resetPackageForm(); loadRetailPrice(); }
   });
-  const revenueForm = root.querySelector("#admin-revenue-filter");
-  const revenueFrom = new Date(); revenueFrom.setDate(1);
-  revenueForm.elements.dateFrom.value = isoDate(revenueFrom);
-  revenueForm.elements.dateTo.value = isoDate(new Date());
-  const loadRevenue = async () => {
-    const metrics = root.querySelector("#admin-revenue-metrics");
-    const parameters = new URLSearchParams({ date_from: revenueForm.elements.dateFrom.value, date_to: revenueForm.elements.dateTo.value });
-    if (revenueForm.elements.tenantId.value) parameters.set("tenant_id", revenueForm.elements.tenantId.value);
-    const response = await fetch(`${API_ROOT}/admin/revenue?${parameters}`, { credentials: "same-origin" });
-    if (response.status === 401) return redirect("/admin");
-    if (!response.ok) return void (metrics.textContent = "Revenue metrics could not be loaded.");
-    const value = await response.json();
-    const money = (minor) => `₹${(Number(minor) / 100).toFixed(2)}`;
-    const cards = [["Total received revenue", money(value.total_revenue_minor)], ["Monthly subscription revenue", money(value.monthly_subscription_revenue_minor)], ["Token purchase revenue", money(value.token_purchase_revenue_minor)], ["Pending collections (not received)", money(value.pending_collections_minor)], ["Estimated AI generation cost", money(value.estimated_ai_generation_cost_minor)], ["Actual recorded AI cost", money(value.actual_recorded_ai_cost_minor)], ["Estimated gross margin", `${money(value.estimated_gross_margin_minor)} (${value.estimated_gross_margin_percent}%)`]];
-    metrics.innerHTML = cards.map(([label, amount]) => `<article><span>${label}</span><strong>${escapeHtml(amount)}</strong></article>`).join("");
-  };
-  fetch(`${API_ROOT}/admin/organizations`, { credentials: "same-origin" }).then((response) => response.ok ? response.json() : null).then((data) => { if (data) revenueForm.elements.tenantId.insertAdjacentHTML("beforeend", data.organizations.map((organization) => `<option value="${escapeHtml(organization.tenant_id)}">${escapeHtml(organization.organization_name)}</option>`).join("")); });
-  revenueForm.addEventListener("submit", (event) => { event.preventDefault(); loadRevenue(); });
-  const postPricing = async (form, path, body) => {
+  const postPricing = async (form, path, body, method = "POST") => {
     const status = form.querySelector(".form-status");
-    const response = await fetch(`${API_ROOT}/admin/pricing/${path}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(`${API_ROOT}/admin/pricing/${path}`, { method, credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const result = await response.json();
-    status.textContent = response.ok ? "Pricing published. Existing transactions were not changed." : result.message || "Pricing update failed.";
-    if (response.ok) { form.reset(); loadPricing(root); }
+    status.textContent = response.ok ? `Pricing ${method === "PUT" ? "updated" : "published"}. Existing transactions were not changed.` : result.message || "Pricing update failed.";
+    if (response.ok) {
+      form.reset();
+      delete form.dataset.editingPricingId;
+      form.querySelector("h2").textContent = "Postpaid platform fee";
+      form.querySelector("button[type='submit']").textContent = "Publish platform fee";
+      const cancel = form.querySelector("#pricing-settings-cancel");
+      if (cancel) cancel.hidden = true;
+      await loadPricing(root);
+    }
   };
   const settings = root.querySelector("#pricing-settings-form");
-  settings?.addEventListener("submit", (event) => { event.preventDefault(); const data = new FormData(settings); postPricing(settings, "settings", { plan_code: data.get("planCode"), business_type: data.get("businessType") || null, monthly_fee_minor: Math.round(Number(data.get("monthlyFee")) * 100), try_on_token_cost: Number(data.get("tryOnCost")), free_trial_tokens: Number(data.get("trialTokens")), trial_duration_days: Number(data.get("trialDays")), payment_grace_days: Number(data.get("graceDays")), gst_basis_points: Math.round(Number(data.get("gst")) * 100), reason: data.get("reason") }); });
-  const packages = root.querySelector("#token-package-form");
-  packages?.addEventListener("submit", (event) => { event.preventDefault(); const data = new FormData(packages); postPricing(packages, "token-packages", { code: data.get("code"), business_type: data.get("businessType") || null, purchased_tokens: Number(data.get("purchased")), promo_tokens: Number(data.get("promo")), amount_minor: Math.round(Number(data.get("amount")) * 100), discount_basis_points: Math.round(Number(data.get("discount")) * 100), gst_basis_points: Math.round(Number(data.get("gst")) * 100), reason: data.get("reason") }); });
+  const trialTryOnPreview = root.querySelector("#trial-tryon-preview");
+  let trialAllowanceRequest = 0;
+  const renderTrialAllowance = async () => {
+    if (!trialTryOnPreview) return;
+    const monthlyFeeValue = settings?.elements.monthlyFee?.value;
+    const monthlyFee = Number(monthlyFeeValue);
+    if (monthlyFeeValue === "" || !Number.isFinite(monthlyFee) || monthlyFee < 0) {
+      return void (trialTryOnPreview.textContent = "Enter a monthly fee");
+    }
+    const requestId = ++trialAllowanceRequest;
+    trialTryOnPreview.textContent = "Calculating…";
+    try {
+      const response = await fetch(`${API_ROOT}/admin/pricing/trial-allowance?monthly_fee_minor=${Math.round(monthlyFee * 100)}`, { credentials: "same-origin", cache: "no-store" });
+      if (requestId !== trialAllowanceRequest) return;
+      if (!response.ok) return void (trialTryOnPreview.textContent = "Calculated when published");
+      const allowance = await response.json();
+      const cost = (Number(allowance.try_on_cost_minor) / 100).toFixed(2);
+      trialTryOnPreview.textContent = `${allowance.free_trial_try_ons} try-ons · ₹${cost} each`;
+    } catch {
+      if (requestId === trialAllowanceRequest) trialTryOnPreview.textContent = "Calculated when published";
+    }
+  };
+  settings?.elements.monthlyFee?.addEventListener("input", () => void renderTrialAllowance());
+  settings?.addEventListener("reset", () => window.setTimeout(() => void renderTrialAllowance()));
+  settings?.addEventListener("submit", (event) => { event.preventDefault(); const data = new FormData(settings); const pricingId = settings.dataset.editingPricingId; postPricing(settings, pricingId ? `settings/${encodeURIComponent(pricingId)}` : "settings", { plan_code: data.get("planCode"), business_type: data.get("businessType"), monthly_fee_minor: Math.round(Number(data.get("monthlyFee")) * 100), try_on_price_minor: 0, trial_duration_days: 1, payment_grace_days: Number(data.get("graceDays")), gst_basis_points: Math.round(Number(data.get("gst")) * 100), reason: data.get("reason") }, pricingId ? "PUT" : "POST"); });
+  const b2bTryOnPrice = root.querySelector("#b2b-tryon-price-form");
+  b2bTryOnPrice?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const status = b2bTryOnPrice.querySelector(".form-status");
+    const data = new FormData(b2bTryOnPrice);
+    status.textContent = "Publishing try-on price…";
+    const response = await fetch(`${API_ROOT}/admin/pricing/b2b-tryon`, {
+      method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ business_type: data.get("businessType"), price_minor: Math.round(Number(data.get("price")) * 100), gst_basis_points: Math.round(Number(data.get("gst")) * 100), reason: data.get("reason") }),
+    });
+    const result = await response.json();
+    status.textContent = response.ok ? "Prepaid try-on price published. Existing credits were not changed." : result.message || "Try-on price could not be published.";
+    if (response.ok) { b2bTryOnPrice.reset(); b2bTryOnPrice.elements.gst.value = "18"; await loadPricing(root); }
+  });
   loadPricing(root);
   loadRetailPrice();
-  loadRevenue();
 }
 
 async function attachTryOnOperations(root) {
@@ -955,6 +1115,53 @@ function attachPaymentControls(root) {
   });
   form.addEventListener("submit", (event) => { event.preventDefault(); loadPaymentReport(root); });
   loadPaymentReport(root);
+  attachRevenueDashboard(root);
+}
+
+function attachRevenueDashboard(root) {
+  const form = root.querySelector("#admin-revenue-filter");
+  if (!form) return;
+  const from = new Date();
+  from.setDate(1);
+  form.elements.dateFrom.value = isoDate(from);
+  form.elements.dateTo.value = isoDate(new Date());
+  const load = async () => {
+    const metrics = root.querySelector("#admin-revenue-metrics");
+    const parameters = new URLSearchParams({
+      date_from: form.elements.dateFrom.value,
+      date_to: form.elements.dateTo.value,
+    });
+    if (form.elements.tenantId.value) parameters.set("tenant_id", form.elements.tenantId.value);
+    const response = await fetch(`${API_ROOT}/admin/revenue?${parameters}`, {
+      credentials: "same-origin",
+    });
+    if (response.status === 401) return redirect("/admin");
+    if (!response.ok) return void (metrics.textContent = "Revenue metrics could not be loaded.");
+    const value = await response.json();
+    const money = (minor) => `₹${(Number(minor) / 100).toFixed(2)}`;
+    const cards = [
+      ["Total received revenue", money(value.total_revenue_minor)],
+      ["Platform-fee revenue", money(value.monthly_subscription_revenue_minor)],
+      ["Token purchase revenue", money(value.token_purchase_revenue_minor)],
+      ["Pending collections", money(value.pending_collections_minor)],
+      ["Estimated AI generation cost", money(value.estimated_ai_generation_cost_minor)],
+      ["Actual recorded AI cost", money(value.actual_recorded_ai_cost_minor)],
+      ["Estimated gross margin", `${money(value.estimated_gross_margin_minor)} (${value.estimated_gross_margin_percent}%)`],
+    ];
+    metrics.innerHTML = cards.map(([label, amount]) => `<article><span>${label}</span><strong>${escapeHtml(amount)}</strong></article>`).join("");
+  };
+  fetch(`${API_ROOT}/admin/organizations`, { credentials: "same-origin" })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((data) => {
+      if (data) {
+        form.elements.tenantId.insertAdjacentHTML(
+          "beforeend",
+          data.organizations.map((organization) => `<option value="${escapeHtml(organization.tenant_id)}">${escapeHtml(organization.organization_name)}</option>`).join(""),
+        );
+      }
+    });
+  form.addEventListener("submit", (event) => { event.preventDefault(); load(); });
+  load();
 }
 
 async function loadPlatformDashboard(root) {

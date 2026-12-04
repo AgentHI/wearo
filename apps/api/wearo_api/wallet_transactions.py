@@ -12,6 +12,27 @@ from .tenant_scope import TenantScopeError, require_tenant_scope
 
 TransactionCategory = Literal["PURCHASE", "PROMOTIONAL_CREDIT", "CONSUMPTION", "REFUND", "EXPIRY"]
 
+HISTORY_QUERY = text(
+    """
+    SELECT * FROM (
+        SELECT e.entry_id, e.entry_type, e.amount, e.created_at,
+               b.bucket_type, sum(e.amount) OVER (
+                   PARTITION BY e.account_id
+                   ORDER BY e.created_at, e.entry_id
+               ) AS balance_after
+        FROM ledger_entries e
+        JOIN wallet_buckets b
+          ON b.bucket_id = e.bucket_id AND b.account_id = e.account_id
+        WHERE e.account_id = :account AND e.tenant_id = :tenant
+    ) history
+    WHERE (CAST(:from_time AS TIMESTAMPTZ) IS NULL
+           OR history.created_at >= CAST(:from_time AS TIMESTAMPTZ))
+      AND (CAST(:to_time AS TIMESTAMPTZ) IS NULL
+           OR history.created_at < CAST(:to_time AS TIMESTAMPTZ))
+    ORDER BY history.created_at DESC, history.entry_id DESC
+    """
+)
+
 
 class WalletTransactionError(ValueError):
     def __init__(self, code: str, message: str) -> None:
@@ -80,24 +101,7 @@ class PostgresWalletTransactions:
             account_id = self._account(connection, principal_id, tenant_id)
             rows = list(
                 connection.execute(
-                    text(
-                        """
-                        SELECT * FROM (
-                            SELECT e.entry_id, e.entry_type, e.amount, e.created_at,
-                                   b.bucket_type, sum(e.amount) OVER (
-                                       PARTITION BY e.account_id
-                                       ORDER BY e.created_at, e.entry_id
-                                   ) AS balance_after
-                            FROM ledger_entries e
-                            JOIN wallet_buckets b
-                              ON b.bucket_id = e.bucket_id AND b.account_id = e.account_id
-                            WHERE e.account_id = :account AND e.tenant_id = :tenant
-                        ) history
-                        WHERE (:from_time IS NULL OR history.created_at >= :from_time)
-                          AND (:to_time IS NULL OR history.created_at < :to_time)
-                        ORDER BY history.created_at DESC, history.entry_id DESC
-                        """
-                    ),
+                    HISTORY_QUERY,
                     {
                         "account": account_id,
                         "tenant": tenant_id,

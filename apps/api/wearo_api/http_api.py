@@ -302,6 +302,27 @@ class TopUpOrderBody(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=100)
 
 
+class PlatformFeeOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    store_seat_count: int = Field(ge=1, le=10_000)
+    try_on_count: int = Field(default=0, ge=0, le=100_000_000)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+
+class StoreSeatChangeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    next_store_seat_count: int = Field(ge=1, le=10_000)
+
+
+class B2BTryOnOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    try_on_count: int = Field(ge=1, le=100_000_000)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+
 class ConsumerTopUpOrderBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -353,6 +374,7 @@ class BusinessStoreBody(BaseModel):
     code: str = Field(min_length=1, max_length=40)
     admin_email: str = Field(min_length=3, max_length=320)
     admin_mobile: str = Field(min_length=7, max_length=32)
+    status: Literal["ACTIVE", "DISABLED"] = "ACTIVE"
 
 
 class AdvertisementGenerateBody(BaseModel):
@@ -668,12 +690,27 @@ class AdminPricingSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plan_code: str = Field(min_length=1, max_length=40)
-    business_type: OperatingProfile | None = None
+    business_type: OperatingProfile
     monthly_fee_minor: int = Field(ge=0, le=1_000_000_000)
-    try_on_token_cost: int = Field(ge=1, le=1_000_000)
-    free_trial_tokens: int = Field(ge=0, le=10_000_000)
+    try_on_price_minor: int = Field(default=0, ge=0, le=1_000_000_000)
+    try_on_token_cost: int | None = Field(default=None, ge=1, le=1_000_000)
     trial_duration_days: int = Field(ge=1, le=365)
     payment_grace_days: int = Field(ge=0, le=90)
+    gst_basis_points: int = Field(ge=0, le=10_000)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class AdminPricingSettingsDeleteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class AdminB2BTryOnPriceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    business_type: OperatingProfile
+    price_minor: int = Field(ge=1, le=1_000_000_000)
     gst_basis_points: int = Field(ge=0, le=10_000)
     reason: str = Field(min_length=1, max_length=500)
 
@@ -1537,7 +1574,16 @@ def create_app(
         ] = None,
     ) -> dict[str, int]:
         require_notification_webhook(x_wearo_webhook_secret)
-        return {"queued": notifications.schedule_billing(datetime.now(UTC).date())}
+        run_date = datetime.now(UTC).date()
+        platform_invoices = (
+            container.topups.run_postpaid_platform_billing(run_date)
+            if container.topups is not None
+            else 0
+        )
+        return {
+            "queued": notifications.schedule_billing(run_date),
+            "platform_invoices": platform_invoices,
+        }
 
     @app.get("/api/v1/admin/organizations")
     def admin_organization_list(
@@ -1785,6 +1831,17 @@ def create_app(
         require_platform_admin(request)
         return admin_pricing.current()
 
+    @app.get("/api/v1/admin/pricing/trial-allowance")
+    def admin_pricing_trial_allowance(
+        request: Request,
+        monthly_fee_minor: int = Query(ge=0, le=1_000_000_000),
+    ) -> dict[str, object]:
+        require_platform_admin(request)
+        try:
+            return admin_pricing.trial_allowance(monthly_fee_minor)
+        except AdminPricingError as error:
+            raise ApiProblem(422, "PRICING_REJECTED", str(error)) from None
+
     @app.post("/api/v1/admin/pricing/settings", status_code=201)
     def admin_publish_pricing(
         request: Request, body: AdminPricingSettingsBody
@@ -1795,6 +1852,39 @@ def create_app(
             return admin_pricing.publish_settings(values, body.reason)
         except AdminPricingError as error:
             raise ApiProblem(422, "PRICING_REJECTED", str(error)) from None
+
+    @app.put("/api/v1/admin/pricing/settings/{pricing_id}")
+    def admin_update_pricing(
+        request: Request, pricing_id: UUID, body: AdminPricingSettingsBody
+    ) -> dict[str, object]:
+        require_platform_admin(request)
+        values = body.model_dump(exclude={"reason"})
+        try:
+            return admin_pricing.update_settings(pricing_id, values, body.reason)
+        except AdminPricingError as error:
+            raise ApiProblem(422, "PRICING_REJECTED", str(error)) from None
+
+    @app.delete("/api/v1/admin/pricing/settings/{pricing_id}")
+    def admin_delete_pricing(
+        request: Request, pricing_id: UUID, body: AdminPricingSettingsDeleteBody
+    ) -> dict[str, object]:
+        require_platform_admin(request)
+        try:
+            return admin_pricing.retire_settings(pricing_id, body.reason)
+        except AdminPricingError as error:
+            raise ApiProblem(422, "PRICING_REJECTED", str(error)) from None
+
+    @app.post("/api/v1/admin/pricing/b2b-tryon", status_code=201)
+    def admin_publish_b2b_tryon_price(
+        request: Request, body: AdminB2BTryOnPriceBody
+    ) -> dict[str, object]:
+        require_platform_admin(request)
+        try:
+            return admin_pricing.publish_b2b_tryon_price(
+                str(body.business_type), body.price_minor, body.gst_basis_points, body.reason
+            )
+        except AdminPricingError as error:
+            raise ApiProblem(422, "B2B_TRYON_PRICE_REJECTED", str(error)) from None
 
     @app.post("/api/v1/admin/pricing/token-packages", status_code=201)
     def admin_publish_token_package(
@@ -1841,8 +1931,7 @@ def create_app(
         require_platform_admin(request)
         try:
             return retail_tryon_pricing.update_package(
-                package_id, body.name, body.minimum_amount_minor,
-                body.gst_basis_points, body.reason
+                package_id, body.name, body.minimum_amount_minor, body.gst_basis_points, body.reason
             )
         except RetailTryOnPricingError as error:
             raise ApiProblem(422, "RETAIL_TRYON_PACKAGE_REJECTED", str(error)) from None
@@ -2304,9 +2393,7 @@ def create_app(
         return Response(
             billing_history_pdf(rows),
             media_type="application/pdf",
-            headers={
-                "Content-Disposition": 'attachment; filename="wearo-billing-history.pdf"'
-            },
+            headers={"Content-Disposition": 'attachment; filename="wearo-billing-history.pdf"'},
         )
 
     @app.get("/api/v1/me/topup-orders/{payment_order_id}")
@@ -2801,9 +2888,7 @@ def create_app(
         session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
         if container.business_smart_ads is None:
             raise ApiProblem(503, "SMART_ADS_UNAVAILABLE", "SmartAds are unavailable.")
-        return container.business_smart_ads.generate(
-            session.principal_id, tenant_id, smart_ad_id
-        )
+        return container.business_smart_ads.generate(session.principal_id, tenant_id, smart_ad_id)
 
     @app.post("/api/v1/business/tenants/{tenant_id}/smart-ads/{smart_ad_id}/accept")
     def accept_business_smart_ad(
@@ -2815,9 +2900,7 @@ def create_app(
         session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
         if container.business_smart_ads is None:
             raise ApiProblem(503, "SMART_ADS_UNAVAILABLE", "SmartAds are unavailable.")
-        return container.business_smart_ads.accept(
-            session.principal_id, tenant_id, smart_ad_id
-        )
+        return container.business_smart_ads.accept(session.principal_id, tenant_id, smart_ad_id)
 
     @app.put("/api/v1/business/tenants/{tenant_id}/smart-ads/{smart_ad_id}")
     def update_business_smart_ad(
@@ -2838,9 +2921,7 @@ def create_app(
             prompt=body.prompt,
         )
 
-    @app.delete(
-        "/api/v1/business/tenants/{tenant_id}/smart-ads/{smart_ad_id}", status_code=204
-    )
+    @app.delete("/api/v1/business/tenants/{tenant_id}/smart-ads/{smart_ad_id}", status_code=204)
     def delete_business_smart_ad(
         tenant_id: UUID,
         smart_ad_id: UUID,
@@ -2929,9 +3010,7 @@ def create_app(
         session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
         if container.business_smart_ads is None:
             raise ApiProblem(503, "SMART_ADS_UNAVAILABLE", "SmartAds are unavailable.")
-        container.business_smart_ads.delete_schedule(
-            session.principal_id, tenant_id, schedule_id
-        )
+        container.business_smart_ads.delete_schedule(session.principal_id, tenant_id, schedule_id)
         return Response(status_code=204)
 
     @app.put("/api/v1/business/tenants/{tenant_id}/allowances/policy")
@@ -3152,6 +3231,7 @@ def create_app(
             code=body.code,
             admin_email=body.admin_email,
             admin_mobile=body.admin_mobile,
+            status=body.status,
         )
 
     @app.put("/api/v1/business/tenants/{tenant_id}/stores/{store_id}")
@@ -3173,6 +3253,7 @@ def create_app(
             code=body.code,
             admin_email=body.admin_email,
             admin_mobile=body.admin_mobile,
+            status=body.status,
         )
 
     @app.get("/api/v1/business/tenants/{tenant_id}/shop-link")
@@ -3419,6 +3500,66 @@ def create_app(
             raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Top-ups are unavailable.")
         return container.topups.purchase_context(session.principal_id, tenant_id)
 
+    @app.get("/api/v1/business/tenants/{tenant_id}/platform-fee")
+    def business_platform_fee(tenant_id: UUID, request: Request) -> dict[str, object]:
+        session = _authenticate_business(request, container)
+        if container.topups is None:
+            raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Payments are unavailable.")
+        return container.topups.platform_fee_context(session.principal_id, tenant_id)
+
+    @app.get("/api/v1/business/tenants/{tenant_id}/plans")
+    def business_published_plans(tenant_id: UUID, request: Request) -> dict[str, object]:
+        session = _authenticate_business(request, container)
+        if container.topups is None:
+            raise ApiProblem(503, "BUSINESS_PLANS_UNAVAILABLE", "Published plans are unavailable.")
+        return container.topups.plans_context(session.principal_id, tenant_id)
+
+    @app.post("/api/v1/business/tenants/{tenant_id}/platform-fee-orders")
+    def create_business_platform_fee(
+        tenant_id: UUID,
+        body: PlatformFeeOrderBody,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.topups is None:
+            raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Payments are unavailable.")
+        return container.topups.create_platform_fee_order(
+            session.principal_id,
+            tenant_id,
+            body.store_seat_count,
+            body.try_on_count,
+            body.idempotency_key,
+        )
+
+    @app.put("/api/v1/business/tenants/{tenant_id}/store-seats")
+    def schedule_business_store_seats(
+        tenant_id: UUID,
+        body: StoreSeatChangeBody,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.topups is None:
+            raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Billing is unavailable.")
+        return container.topups.schedule_store_seats(
+            session.principal_id, tenant_id, body.next_store_seat_count
+        )
+
+    @app.post("/api/v1/business/tenants/{tenant_id}/tryon-credit-orders")
+    def create_business_tryon_credit_order(
+        tenant_id: UUID,
+        body: B2BTryOnOrderBody,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.topups is None:
+            raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Payments are unavailable.")
+        return container.topups.create_b2b_tryon_order(
+            session.principal_id, tenant_id, body.try_on_count, body.idempotency_key
+        )
+
     @app.post("/api/v1/business/tenants/{tenant_id}/topup-orders")
     def create_business_topup(
         tenant_id: UUID,
@@ -3436,12 +3577,8 @@ def create_app(
     @app.post("/api/v1/payments/webhook")
     async def payment_webhook(
         request: Request,
-        x_razorpay_signature: Annotated[
-            str | None, Header(alias="X-Razorpay-Signature")
-        ] = None,
-        x_razorpay_event_id: Annotated[
-            str | None, Header(alias="X-Razorpay-Event-Id")
-        ] = None,
+        x_razorpay_signature: Annotated[str | None, Header(alias="X-Razorpay-Signature")] = None,
+        x_razorpay_event_id: Annotated[str | None, Header(alias="X-Razorpay-Event-Id")] = None,
     ) -> dict[str, object]:
         if container.topups is None:
             raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Payments are unavailable.")
@@ -3488,6 +3625,18 @@ def create_app(
         if container.topups is None:
             raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Payments are unavailable.")
         return container.topups.reconciliation(session.principal_id, tenant_id)
+
+    @app.get("/api/v1/business/tenants/{tenant_id}/billing-history")
+    def business_billing_history(
+        tenant_id: UUID, request: Request, billing_month: date
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container)
+        if container.topups is None:
+            raise ApiProblem(503, "PAYMENT_GATEWAY_UNAVAILABLE", "Billing history is unavailable.")
+        try:
+            return container.topups.billing_history(session.principal_id, tenant_id, billing_month)
+        except TopUpError as error:
+            raise ApiProblem(422, error.code, str(error)) from None
 
     @app.get("/api/v1/business/tenants/{tenant_id}/payment-receipts/{receipt_id}.txt")
     def download_business_payment_receipt(
@@ -4535,10 +4684,13 @@ def create_app_from_env() -> FastAPI:
     embedded_worker_enabled = (
         os.environ.get("WEARO_LOCAL_EMBEDDED_WORKER", "false").casefold() == "true"
     )
-    free_tryon_limit_enabled = os.environ.get(
-        "WEARO_FREE_TRYON_LIMIT_ENABLED",
-        os.environ.get("WEARO_DAILY_LIMIT_ENABLED", "true"),
-    ).casefold() == "true"
+    free_tryon_limit_enabled = (
+        os.environ.get(
+            "WEARO_FREE_TRYON_LIMIT_ENABLED",
+            os.environ.get("WEARO_DAILY_LIMIT_ENABLED", "true"),
+        ).casefold()
+        == "true"
+    )
     if test_auth_enabled and secure_cookie:
         raise RuntimeError("test authentication requires WEARO_SECURE_COOKIE=false")
     if embedded_worker_enabled and not test_auth_enabled:

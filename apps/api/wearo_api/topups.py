@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol, cast
 from uuid import UUID, uuid4
 
@@ -144,9 +145,7 @@ def verify_webhook_signature(payload: bytes, signature: str | None, secret: byte
         raise TopUpError("INVALID_WEBHOOK_SIGNATURE", "Webhook signature is invalid.")
 
 
-def verify_payment_signature(
-    order_id: str, payment_id: str, signature: str, secret: bytes
-) -> None:
+def verify_payment_signature(order_id: str, payment_id: str, signature: str, secret: bytes) -> None:
     if not order_id or not payment_id or not signature or not secret:
         raise TopUpError("INVALID_PAYMENT_SIGNATURE", "Payment verification fields are required.")
     expected = hmac.new(secret, f"{order_id}|{payment_id}".encode(), hashlib.sha256).hexdigest()
@@ -198,6 +197,250 @@ class PostgresTopUps:
             ).mappings()
             return tuple(dict(row) for row in rows)
 
+    def run_postpaid_platform_billing(self, run_date: date) -> int:
+        """Issue one GST-exclusive invoice for the preceding calendar month per business.
+
+        The notification scheduler invokes this once daily.  Store fee periods keep the
+        activation/deactivation price snapshot, so later pricing changes never rewrite
+        an already completed month.
+        """
+        # The scheduler calls this daily so overdue invoices are enforced on
+        # time.  New monthly invoices are issued only on the first day.
+        if run_date.day != 1:
+            self._mark_postpaid_invoices_overdue(
+                datetime.combine(run_date, datetime.max.time(), UTC)
+            )
+            return 0
+        period_end = datetime(run_date.year, run_date.month, 1, tzinfo=UTC)
+        previous_month = (period_end - timedelta(days=1)).date()
+        period_start = datetime(previous_month.year, previous_month.month, 1, tzinfo=UTC)
+        next_month = (
+            datetime(run_date.year + 1, 1, 1, tzinfo=UTC)
+            if run_date.month == 12
+            else datetime(run_date.year, run_date.month + 1, 1, tzinfo=UTC)
+        )
+        days_in_month = monthrange(previous_month.year, previous_month.month)[1]
+        issued = 0
+        with self.engine.connect() as connection:
+            subscriptions = tuple(
+                connection.execute(
+                    text(
+                        """SELECT subscription.tenant_id, subscription.account_id,
+                                  profile.operating_profile
+                           FROM business_subscriptions subscription
+                           JOIN business_profiles profile
+                             ON profile.tenant_id=subscription.tenant_id
+                            AND profile.account_id=subscription.account_id
+                           WHERE subscription.next_billing_at IS NOT NULL
+                             AND subscription.next_billing_at <= :period_end
+                             AND subscription.state NOT IN ('CANCELLED', 'EXPIRED')"""
+                    ),
+                    {"period_end": period_end},
+                ).mappings()
+            )
+        for subscription in subscriptions:
+            if self._issue_postpaid_platform_invoice(
+                dict(subscription), period_start, period_end, next_month, days_in_month
+            ):
+                issued += 1
+        self._mark_postpaid_invoices_overdue(datetime.combine(run_date, datetime.max.time(), UTC))
+        return issued
+
+    def _issue_postpaid_platform_invoice(
+        self,
+        subscription: dict[str, object],
+        period_start: datetime,
+        period_end: datetime,
+        next_month: datetime,
+        days_in_month: int,
+    ) -> bool:
+        now = datetime.now(UTC)
+        tenant_id, account_id = subscription["tenant_id"], subscription["account_id"]
+        with self.engine.begin() as connection:
+            duplicate = connection.execute(
+                text(
+                    """SELECT 1 FROM payment_orders
+                       WHERE tenant_id=:tenant AND revenue_type='SUBSCRIPTION'
+                         AND billing_period_start=:start"""
+                ),
+                {"tenant": tenant_id, "start": period_start},
+            ).scalar_one_or_none()
+            if duplicate:
+                return False
+            periods = tuple(
+                connection.execute(
+                    text(
+                        """SELECT store_fee_period_id, monthly_fee_minor, gst_basis_points,
+                                  active_from, active_until
+                           FROM business_store_fee_periods
+                           WHERE tenant_id=:tenant AND account_id=:account
+                             AND active_from < :period_end
+                             AND (active_until IS NULL OR active_until > :period_start)"""
+                    ),
+                    {
+                        "tenant": tenant_id,
+                        "account": account_id,
+                        "period_start": period_start,
+                        "period_end": period_end,
+                    },
+                ).mappings()
+            )
+            lines: list[dict[str, int | str]] = []
+            for fee_period in periods:
+                active_from = max(fee_period["active_from"], period_start)
+                active_until = min(fee_period["active_until"] or period_end, period_end)
+                days = max((active_until.date() - active_from.date()).days, 1)
+                subtotal = round(int(fee_period["monthly_fee_minor"]) * days / days_in_month)
+                tax_rate = int(fee_period["gst_basis_points"])
+                tax = round(subtotal * tax_rate / 10_000)
+                lines.append(
+                    {
+                        "code": "STORE_PLATFORM_FEE",
+                        "description": f"Platform fee for {days} active day(s)",
+                        "quantity": days,
+                        "unit_amount_minor": int(fee_period["monthly_fee_minor"]),
+                        "subtotal_minor": subtotal,
+                        "gst_basis_points": tax_rate,
+                        "tax_minor": tax,
+                        "amount_minor": subtotal + tax,
+                    }
+                )
+            connection.execute(
+                text(
+                    """UPDATE business_subscriptions SET next_billing_at=:next, updated_at=:now
+                       WHERE tenant_id=:tenant AND account_id=:account"""
+                ),
+                {"next": next_month, "now": now, "tenant": tenant_id, "account": account_id},
+            )
+            if not lines:
+                return False
+            pricing = (
+                connection.execute(
+                    text(
+                        """SELECT pricing_id, payment_grace_days FROM platform_pricing_settings
+                       WHERE business_type=:business_type AND effective_until IS NULL
+                       ORDER BY effective_from DESC LIMIT 1"""
+                    ),
+                    {"business_type": subscription["operating_profile"]},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            # The line amounts are already locked in store fee periods.  An
+            # active plan may have been retired since then; use its historic
+            # id so the payment-order integrity rule is still satisfied.
+            if pricing is None:
+                pricing = (
+                    connection.execute(
+                        text(
+                            """SELECT pricing_id, payment_grace_days
+                           FROM platform_pricing_settings
+                           WHERE business_type=:business_type
+                           ORDER BY effective_from DESC LIMIT 1"""
+                        ),
+                        {"business_type": subscription["operating_profile"]},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+            if pricing is None:
+                return False
+            subtotal = sum(int(line["subtotal_minor"]) for line in lines)
+            tax = sum(int(line["tax_minor"]) for line in lines)
+            amount = subtotal + tax
+            order_id, invoice_id = uuid4(), uuid4()
+            gateway_order = self.gateway.create_order(
+                order_id=order_id,
+                amount_minor=amount,
+                currency="INR",
+                idempotency_key=f"b2b-platform:{tenant_id}:{period_start.date().isoformat()}",
+            )
+            due_at = now + timedelta(days=int(pricing["payment_grace_days"]))
+            connection.execute(
+                text(
+                    """INSERT INTO payment_orders
+                       (payment_order_id, account_id, tenant_id, platform_pricing_id,
+                        provider_order_id, checkout_url, idempotency_key, amount_minor,
+                        currency, purchased_tokens, promo_tokens, tax_rate_basis_points,
+                        line_items, revenue_type, state, due_at, billing_period_start,
+                        billing_period_end)
+                       VALUES (:order, :account, :tenant, :pricing, :provider, :checkout, :key,
+                               :amount, 'INR', 0, 0, 0, CAST(:lines AS jsonb), 'SUBSCRIPTION',
+                               'PENDING', :due_at, :period_start, :period_end)"""
+                ),
+                {
+                    "order": order_id,
+                    "account": account_id,
+                    "tenant": tenant_id,
+                    "pricing": pricing["pricing_id"],
+                    "provider": gateway_order.provider_order_id,
+                    "checkout": gateway_order.checkout_url,
+                    "key": f"b2b-platform:{tenant_id}:{period_start.date().isoformat()}",
+                    "amount": amount,
+                    "lines": json.dumps(lines),
+                    "due_at": due_at,
+                    "period_start": period_start,
+                    "period_end": period_end,
+                },
+            )
+            profile = (
+                connection.execute(
+                    text(
+                        """SELECT legal_name, billing_email, billing_address,
+                                  tax_identifier, jurisdiction
+                       FROM business_profiles WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one()
+            )
+            connection.execute(
+                text(
+                    """INSERT INTO invoices
+                       (invoice_id, account_id, tenant_id, payment_order_id, invoice_number,
+                        issued_at, subtotal_minor, tax_minor, amount_minor, currency,
+                        business_snapshot, tax_snapshot, line_items, document_url)
+                       VALUES (:invoice, :account, :tenant, :order, :number, :now, :subtotal,
+                               :tax, :amount, 'INR', CAST(:business AS jsonb),
+                               CAST(:tax_snapshot AS jsonb), CAST(:lines AS jsonb), :url)"""
+                ),
+                {
+                    "invoice": invoice_id,
+                    "account": account_id,
+                    "tenant": tenant_id,
+                    "order": order_id,
+                    "number": f"WINV-{now:%Y%m}-{invoice_id.hex[:12].upper()}",
+                    "now": now,
+                    "subtotal": subtotal,
+                    "tax": tax,
+                    "amount": amount,
+                    "business": json.dumps(dict(profile)),
+                    "tax_snapshot": json.dumps({"tax_exclusive": True, "tax_minor": tax}),
+                    "lines": json.dumps(lines),
+                    "url": f"/api/v1/business/tenants/{tenant_id}/invoices/{invoice_id}.txt",
+                },
+            )
+        return True
+
+    def _mark_postpaid_invoices_overdue(self, now: datetime) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                text(
+                    """UPDATE business_subscriptions subscription
+                       SET state='PAYMENT_DUE', updated_at=:now
+                       WHERE subscription.state IN ('ACTIVE', 'TRIAL')
+                         AND EXISTS (
+                           SELECT 1 FROM payment_orders payment
+                           WHERE payment.tenant_id=subscription.tenant_id
+                             AND payment.account_id=subscription.account_id
+                             AND payment.revenue_type='SUBSCRIPTION'
+                             AND payment.state='PENDING' AND payment.due_at < :now
+                         )"""
+                ),
+                {"now": now},
+            )
+
     def purchase_context(self, principal_id: UUID, tenant_id: UUID) -> dict[str, object]:
         now = datetime.now(UTC)
         with self.engine.connect() as connection:
@@ -214,6 +457,18 @@ class PostgresTopUps:
                     ),
                     {"tenant": tenant_id, "account": account_id},
                 ).scalar_one(),
+            )
+            subscription = (
+                connection.execute(
+                    text(
+                        """SELECT state, next_billing_at, platform_fee_payment_order_id
+                    FROM business_subscriptions
+                    WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
             )
             recommendation = RECOMMENDATIONS[profile]
             rates = {
@@ -237,7 +492,7 @@ class PostgresTopUps:
                 ).scalar_one()
             )
         items = []
-        for pack in self.packs(now):
+        for pack in self.packs_for_business(profile, now):
             purchased = pack["purchased_tokens"]
             promotional = pack["promo_tokens"]
             if not isinstance(purchased, int) or not isinstance(promotional, int):
@@ -254,6 +509,14 @@ class PostgresTopUps:
             )
         return {
             "eligible": bool(recommendation.eligible_offerings),
+            "platform_fee_paid": bool(
+                subscription
+                and subscription["state"] == "ACTIVE"
+                and subscription["platform_fee_payment_order_id"]
+                and subscription["next_billing_at"]
+                and subscription["next_billing_at"] > now
+            ),
+            "subscription_state": subscription["state"] if subscription else "UNAVAILABLE",
             "eligible_offerings": recommendation.eligible_offerings,
             "current_token_balance": balance,
             "current_estimated_try_ons": estimate_try_ons(
@@ -265,6 +528,573 @@ class PostgresTopUps:
                 "action and the rate shown before confirmation."
             ),
         }
+
+    def packs_for_business(
+        self, profile: OperatingProfile, now: datetime | None = None
+    ) -> tuple[dict[str, object], ...]:
+        current = now or datetime.now(UTC)
+        with self.engine.connect() as connection:
+            rows = connection.execute(
+                text(
+                    """SELECT pack_id, code, purchased_tokens, promo_tokens, amount_minor,
+                              currency, tax_rate_basis_points, business_type
+                    FROM token_packs WHERE effective_from <= :now
+                      AND (effective_until IS NULL OR effective_until > :now)
+                      AND (business_type IS NULL OR business_type=:business_type)
+                    ORDER BY amount_minor, pack_id"""
+                ),
+                {"now": current, "business_type": profile},
+            ).mappings()
+            return tuple(dict(row) for row in rows)
+
+    def platform_fee_context(self, principal_id: UUID, tenant_id: UUID) -> dict[str, object]:
+        now = datetime.now(UTC)
+        with self.engine.connect() as connection:
+            try:
+                account_id = require_tenant_scope(connection, principal_id, tenant_id).account_id
+            except TenantScopeError:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Resource unavailable.") from None
+            subscription = (
+                connection.execute(
+                    text(
+                        """SELECT plan_code, state, next_billing_at, platform_fee_payment_order_id,
+                              store_seat_count, next_store_seat_count
+                    FROM business_subscriptions
+                    WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            profile = connection.execute(
+                text(
+                    """SELECT operating_profile FROM business_profiles
+                    WHERE tenant_id=:tenant AND account_id=:account"""
+                ),
+                {"tenant": tenant_id, "account": account_id},
+            ).scalar_one_or_none()
+            if subscription is None or profile is None:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Platform fee is unavailable.")
+            price = (
+                connection.execute(
+                    text(
+                        """SELECT pricing_id, plan_code, business_type, monthly_fee_minor,
+                              try_on_token_cost, free_trial_tokens,
+                              gst_basis_points
+                    FROM platform_pricing_settings
+                    WHERE business_type=:business_type
+                      AND effective_from <= :now
+                      AND (effective_until IS NULL OR effective_until > :now)
+                    ORDER BY effective_from DESC LIMIT 1"""
+                    ),
+                    {
+                        "business_type": profile,
+                        "now": now,
+                    },
+                )
+                .mappings()
+                .one_or_none()
+            )
+            tryon_price = (
+                connection.execute(
+                    text(
+                        """SELECT b2b_tryon_price_id, price_minor, try_on_token_cost,
+                              gst_basis_points
+                       FROM b2b_tryon_prices
+                       WHERE business_type=:business_type AND effective_from <= :now
+                         AND (effective_until IS NULL OR effective_until > :now)
+                       ORDER BY effective_from DESC LIMIT 1"""
+                    ),
+                    {"business_type": profile, "now": now},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            active_store_count = connection.execute(
+                text(
+                    """SELECT count(*) FROM business_stores
+                       WHERE tenant_id=:tenant AND account_id=:account AND status='ACTIVE'"""
+                ),
+                {"tenant": tenant_id, "account": account_id},
+            ).scalar_one()
+            pending_invoice = (
+                connection.execute(
+                    text(
+                        """SELECT payment_order_id, amount_minor, currency, due_at, checkout_url,
+                              provider_order_id,
+                              billing_period_start, billing_period_end
+                       FROM payment_orders
+                       WHERE tenant_id=:tenant AND account_id=:account
+                         AND revenue_type='SUBSCRIPTION' AND state='PENDING'
+                       ORDER BY billing_period_end DESC NULLS LAST LIMIT 1"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+        paid = bool(
+            subscription["state"] == "ACTIVE"
+            and subscription["platform_fee_payment_order_id"]
+            and subscription["next_billing_at"]
+            and subscription["next_billing_at"] > now
+        )
+        if price is None:
+            return {
+                "available": False,
+                "paid": paid,
+                "plan_code": subscription["plan_code"],
+                "subscription_state": subscription["state"],
+                "next_billing_at": subscription["next_billing_at"],
+                "message": "A platform fee has not yet been published for this business type and "
+                "plan.",
+                "active_store_count": active_store_count,
+                "pending_platform_invoice": dict(pending_invoice) if pending_invoice else None,
+            }
+        return {
+            "available": True,
+            "paid": paid,
+            "plan_code": subscription["plan_code"],
+            "subscription_state": subscription["state"],
+            "next_billing_at": subscription["next_billing_at"],
+            "pricing_id": price["pricing_id"],
+            "business_type": price["business_type"],
+            "store_fee_minor": price["monthly_fee_minor"],
+            "try_on_price_minor": tryon_price["price_minor"] if tryon_price else None,
+            "try_on_gst_basis_points": (tryon_price["gst_basis_points"] if tryon_price else None),
+            "try_on_available": tryon_price is not None,
+            "store_seat_count": subscription["store_seat_count"],
+            "next_store_seat_count": subscription["next_store_seat_count"],
+            "active_store_count": active_store_count,
+            "pending_platform_invoice": dict(pending_invoice) if pending_invoice else None,
+            "payment_key_id": self.gateway.key_id,
+            "onboarding_bonus_try_ons": int(price["free_trial_tokens"])
+            // max(int(price["try_on_token_cost"]), 1),
+            "currency": "INR",
+            "gst_basis_points": price["gst_basis_points"],
+            "tax_exclusive": True,
+        }
+
+    def create_b2b_tryon_order(
+        self, principal_id: UUID, tenant_id: UUID, try_on_count: int, idempotency_key: str
+    ) -> dict[str, object]:
+        key = idempotency_key.strip()
+        if not 8 <= len(key) <= 100 or try_on_count < 1:
+            raise TopUpError("INVALID_B2B_TRYON_PURCHASE", "Choose one or more try-ons.")
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            try:
+                account_id = require_tenant_scope(
+                    connection, principal_id, tenant_id, roles=frozenset({"OWNER"})
+                ).account_id
+            except TenantScopeError:
+                raise TopUpError("TOPUP_UNAVAILABLE", "Resource unavailable.") from None
+            subscription = (
+                connection.execute(
+                    text(
+                        """SELECT subscription.state, profile.operating_profile
+                       FROM business_subscriptions subscription
+                       JOIN business_profiles profile
+                         ON profile.tenant_id=subscription.tenant_id
+                        AND profile.account_id=subscription.account_id
+                       WHERE subscription.tenant_id=:tenant AND subscription.account_id=:account
+                       FOR UPDATE OF subscription"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if subscription is None or subscription["state"] not in {"ACTIVE", "TRIAL"}:
+                raise TopUpError(
+                    "PLATFORM_FEE_PAYMENT_REQUIRED",
+                    "Resolve platform billing before buying try-ons.",
+                )
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"b2b-tryon:{account_id}:{key}"},
+            )
+            existing = (
+                connection.execute(
+                    text(
+                        """SELECT payment_order_id, provider_order_id, checkout_url, state,
+                              amount_minor, currency
+                       FROM payment_orders WHERE account_id=:account AND idempotency_key=:key"""
+                    ),
+                    {"account": account_id, "key": key},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if existing:
+                return {**dict(existing), "key_id": self.gateway.key_id}
+            price = (
+                connection.execute(
+                    text(
+                        """SELECT b2b_tryon_price_id, price_minor, try_on_token_cost,
+                              gst_basis_points
+                       FROM b2b_tryon_prices
+                       WHERE business_type=:business_type AND effective_from <= :now
+                         AND (effective_until IS NULL OR effective_until > :now)
+                       ORDER BY effective_from DESC LIMIT 1"""
+                    ),
+                    {"business_type": subscription["operating_profile"], "now": now},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if price is None:
+                raise TopUpError(
+                    "B2B_TRYON_PRICE_UNAVAILABLE",
+                    "A prepaid try-on price is not published for this business type.",
+                )
+            subtotal = try_on_count * int(price["price_minor"])
+            tax = round(subtotal * int(price["gst_basis_points"]) / 10_000)
+            amount = subtotal + tax
+            order_id = uuid4()
+            gateway_order = self.gateway.create_order(
+                order_id=order_id, amount_minor=amount, currency="INR", idempotency_key=key
+            )
+            line_items = [
+                {
+                    "code": "TRY_ON_CREDITS",
+                    "description": "Prepaid B2B try-on credits",
+                    "quantity": try_on_count,
+                    "unit_amount_minor": int(price["price_minor"]),
+                    "subtotal_minor": subtotal,
+                    "gst_basis_points": int(price["gst_basis_points"]),
+                    "tax_minor": tax,
+                    "amount_minor": amount,
+                }
+            ]
+            connection.execute(
+                text(
+                    """INSERT INTO payment_orders
+                    (payment_order_id, account_id, tenant_id, provider_order_id, checkout_url,
+                     idempotency_key, amount_minor, currency, purchased_tokens, promo_tokens,
+                     tax_rate_basis_points, try_on_count, line_items, revenue_type, state)
+                    VALUES (:order, :account, :tenant, :provider, :checkout, :key, :amount,
+                            'INR', :tokens, 0, :gst, :try_ons, CAST(:lines AS jsonb),
+                            'B2B_TRYON_CREDITS', 'PENDING')"""
+                ),
+                {
+                    "order": order_id,
+                    "account": account_id,
+                    "tenant": tenant_id,
+                    "provider": gateway_order.provider_order_id,
+                    "checkout": gateway_order.checkout_url,
+                    "key": key,
+                    "amount": amount,
+                    "tokens": try_on_count * int(price["try_on_token_cost"]),
+                    "gst": int(price["gst_basis_points"]),
+                    "try_ons": try_on_count,
+                    "lines": json.dumps(line_items),
+                },
+            )
+        return {
+            "payment_order_id": order_id,
+            "provider_order_id": gateway_order.provider_order_id,
+            "checkout_url": gateway_order.checkout_url,
+            "key_id": gateway_order.key_id,
+            "state": "PENDING",
+            "amount_minor": amount,
+            "currency": "INR",
+        }
+
+    def plans_context(self, principal_id: UUID, tenant_id: UUID) -> dict[str, object]:
+        now = datetime.now(UTC)
+        with self.engine.connect() as connection:
+            try:
+                account_id = require_tenant_scope(connection, principal_id, tenant_id).account_id
+            except TenantScopeError:
+                raise TopUpError("BUSINESS_PLANS_UNAVAILABLE", "Resource unavailable.") from None
+            profile = connection.execute(
+                text(
+                    """SELECT operating_profile FROM business_profiles
+                    WHERE tenant_id=:tenant AND account_id=:account"""
+                ),
+                {"tenant": tenant_id, "account": account_id},
+            ).scalar_one_or_none()
+            if profile is None:
+                raise TopUpError("BUSINESS_PLANS_UNAVAILABLE", "Published plans are unavailable.")
+            rows = connection.execute(
+                text(
+                    """SELECT plan_code, business_type, monthly_fee_minor, try_on_price_minor,
+                              try_on_token_cost,
+                              free_trial_tokens, trial_duration_days, payment_grace_days,
+                              gst_basis_points
+                    FROM platform_pricing_settings
+                    WHERE business_type=:business_type
+                      AND effective_from <= :now
+                      AND (effective_until IS NULL OR effective_until > :now)
+                    ORDER BY effective_from DESC LIMIT 1"""
+                ),
+                {"business_type": profile, "now": now},
+            ).mappings()
+            items = []
+            for row in rows:
+                item = {**dict(row), "currency": "INR"}
+                item["free_trial_try_ons"] = int(item["free_trial_tokens"]) // max(
+                    int(item["try_on_token_cost"]), 1
+                )
+                items.append(item)
+            return {"business_type": profile, "items": items}
+
+    def create_platform_fee_order(
+        self,
+        principal_id: UUID,
+        tenant_id: UUID,
+        store_seat_count: int,
+        try_on_count: int,
+        idempotency_key: str,
+    ) -> dict[str, object]:
+        key = idempotency_key.strip()
+        if not 8 <= len(key) <= 100:
+            raise TopUpError("INVALID_IDEMPOTENCY_KEY", "A valid idempotency key is required.")
+        if store_seat_count < 1 or try_on_count < 0:
+            raise TopUpError(
+                "INVALID_B2B_CHECKOUT", "Choose at least one store and a valid try-on count."
+            )
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            try:
+                account_id = require_tenant_scope(
+                    connection, principal_id, tenant_id, roles=frozenset({"OWNER"})
+                ).account_id
+            except TenantScopeError:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Resource unavailable.") from None
+            connection.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"platform-fee:{account_id}:{key}"},
+            )
+            existing = (
+                connection.execute(
+                    text(
+                        """SELECT payment_order_id, provider_order_id, checkout_url, state,
+                              amount_minor, currency
+                    FROM payment_orders WHERE account_id=:account AND idempotency_key=:key"""
+                    ),
+                    {"account": account_id, "key": key},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if existing:
+                return {**dict(existing), "key_id": self.gateway.key_id}
+            row = (
+                connection.execute(
+                    text(
+                        """SELECT subscription.plan_code, subscription.state,
+                              subscription.next_billing_at,
+                              subscription.platform_fee_payment_order_id,
+                              subscription.store_seat_count, subscription.next_store_seat_count,
+                              profile.operating_profile
+                    FROM business_subscriptions subscription
+                    JOIN business_profiles profile
+                      ON profile.tenant_id=subscription.tenant_id
+                     AND profile.account_id=subscription.account_id
+                    WHERE subscription.tenant_id=:tenant AND subscription.account_id=:account
+                    FOR UPDATE OF subscription"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Platform fee is unavailable.")
+            price = (
+                connection.execute(
+                    text(
+                        """SELECT pricing_id, plan_code, monthly_fee_minor, try_on_price_minor,
+                              try_on_token_cost, free_trial_tokens, gst_basis_points
+                    FROM platform_pricing_settings
+                    WHERE business_type=:business_type
+                      AND effective_from <= :now
+                      AND (effective_until IS NULL OR effective_until > :now)
+                    ORDER BY effective_from DESC LIMIT 1"""
+                    ),
+                    {"business_type": row["operating_profile"], "now": now},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if price is None:
+                raise TopUpError(
+                    "PLATFORM_FEE_UNAVAILABLE",
+                    "No platform fee is published for this business type and plan.",
+                )
+            current_seats = int(row["store_seat_count"] or 0)
+            onboarding_bonus_tokens = (
+                int(price["free_trial_tokens"]) if not row["platform_fee_payment_order_id"] else 0
+            )
+            renewal_due = (
+                row["state"] != "ACTIVE"
+                or not row["platform_fee_payment_order_id"]
+                or not row["next_billing_at"]
+                or row["next_billing_at"] <= now
+            )
+            if not renewal_due and store_seat_count != current_seats:
+                raise TopUpError(
+                    "STORE_SEATS_CHANGE_AT_RENEWAL",
+                    "Store-seat changes take effect at renewal. Schedule the next store count "
+                    "first.",
+                )
+            if renewal_due:
+                pending_seats = row["next_store_seat_count"]
+                if pending_seats is not None and store_seat_count != int(pending_seats):
+                    raise TopUpError(
+                        "STORE_SEATS_SCHEDULED",
+                        "Use the store-seat count already scheduled for this renewal.",
+                    )
+                active_stores = int(
+                    connection.execute(
+                        text(
+                            """SELECT count(*) FROM business_stores
+                            WHERE tenant_id=:tenant AND account_id=:account AND status='ACTIVE'"""
+                        ),
+                        {"tenant": tenant_id, "account": account_id},
+                    ).scalar_one()
+                )
+                if active_stores > store_seat_count:
+                    raise TopUpError(
+                        "ACTIVE_STORE_SEATS_EXCEEDED",
+                        "Disable stores until the active store count fits the selected store "
+                        "seats.",
+                    )
+            rate = int(price["gst_basis_points"])
+            lines: list[dict[str, int | str]] = []
+            if renewal_due:
+                store_subtotal = store_seat_count * int(price["monthly_fee_minor"])
+                store_tax = round(store_subtotal * rate / 10_000)
+                lines.append(
+                    {
+                        "code": "STORE_SEATS",
+                        "description": "Monthly platform fee per active store seat",
+                        "quantity": store_seat_count,
+                        "unit_amount_minor": int(price["monthly_fee_minor"]),
+                        "subtotal_minor": store_subtotal,
+                        "gst_basis_points": rate,
+                        "tax_minor": store_tax,
+                        "amount_minor": store_subtotal + store_tax,
+                    }
+                )
+            if try_on_count:
+                try_on_subtotal = try_on_count * int(price["try_on_price_minor"])
+                try_on_tax = round(try_on_subtotal * rate / 10_000)
+                lines.append(
+                    {
+                        "code": "TRY_ON_CREDITS",
+                        "description": "Prepaid try-on credits",
+                        "quantity": try_on_count,
+                        "unit_amount_minor": int(price["try_on_price_minor"]),
+                        "subtotal_minor": try_on_subtotal,
+                        "gst_basis_points": rate,
+                        "tax_minor": try_on_tax,
+                        "amount_minor": try_on_subtotal + try_on_tax,
+                    }
+                )
+            if onboarding_bonus_tokens:
+                bonus_try_ons = onboarding_bonus_tokens // max(int(price["try_on_token_cost"]), 1)
+                lines.append(
+                    {
+                        "code": "ONBOARDING_BONUS",
+                        "description": "One-time onboarding try-on bonus",
+                        "quantity": bonus_try_ons,
+                        "unit_amount_minor": 0,
+                        "subtotal_minor": 0,
+                        "gst_basis_points": 0,
+                        "tax_minor": 0,
+                        "amount_minor": 0,
+                    }
+                )
+            subtotal = sum(int(line["subtotal_minor"]) for line in lines)
+            tax = sum(int(line["tax_minor"]) for line in lines)
+            amount = subtotal + tax
+            if amount <= 0:
+                raise TopUpError(
+                    "INVALID_B2B_CHECKOUT", "Choose store seats or try-ons to continue."
+                )
+            purchased_tokens = try_on_count * int(price["try_on_token_cost"])
+            order_id = uuid4()
+            gateway_order = self.gateway.create_order(
+                order_id=order_id,
+                amount_minor=amount,
+                currency="INR",
+                idempotency_key=key,
+            )
+            connection.execute(
+                text(
+                    """INSERT INTO payment_orders
+                    (payment_order_id, account_id, tenant_id, platform_pricing_id,
+                     provider_order_id, checkout_url, idempotency_key, amount_minor,
+                     currency, purchased_tokens, promo_tokens, tax_rate_basis_points,
+                     store_seat_count, try_on_count, line_items, revenue_type, state)
+                    VALUES (:order, :account, :tenant, :pricing, :provider, :checkout, :key,
+                            :amount, :currency, :purchased_tokens, :promo_tokens, :tax_rate,
+                            :store_seats, :try_on_count, CAST(:line_items AS jsonb),
+                            'B2B_CHECKOUT', 'PENDING')"""
+                ),
+                {
+                    "order": order_id,
+                    "account": account_id,
+                    "tenant": tenant_id,
+                    "pricing": price["pricing_id"],
+                    "provider": gateway_order.provider_order_id,
+                    "checkout": gateway_order.checkout_url,
+                    "key": key,
+                    "amount": amount,
+                    "currency": "INR",
+                    "purchased_tokens": purchased_tokens,
+                    "promo_tokens": onboarding_bonus_tokens,
+                    "tax_rate": rate,
+                    "store_seats": store_seat_count,
+                    "try_on_count": try_on_count,
+                    "line_items": json.dumps(lines),
+                },
+            )
+        return {
+            "payment_order_id": order_id,
+            "provider_order_id": gateway_order.provider_order_id,
+            "checkout_url": gateway_order.checkout_url,
+            "key_id": gateway_order.key_id,
+            "state": "PENDING",
+            "amount_minor": amount,
+            "currency": "INR",
+        }
+
+    def schedule_store_seats(
+        self, principal_id: UUID, tenant_id: UUID, next_store_seat_count: int
+    ) -> dict[str, object]:
+        with self.engine.begin() as connection:
+            try:
+                account_id = require_tenant_scope(
+                    connection, principal_id, tenant_id, roles=frozenset({"OWNER"})
+                ).account_id
+            except TenantScopeError:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Resource unavailable.") from None
+            row = (
+                connection.execute(
+                    text(
+                        """UPDATE business_subscriptions
+                    SET next_store_seat_count=:seats, updated_at=:now
+                    WHERE tenant_id=:tenant AND account_id=:account
+                    RETURNING store_seat_count, next_store_seat_count, next_billing_at"""
+                    ),
+                    {
+                        "seats": next_store_seat_count,
+                        "now": datetime.now(UTC),
+                        "tenant": tenant_id,
+                        "account": account_id,
+                    },
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise TopUpError("PLATFORM_FEE_UNAVAILABLE", "Platform fee is unavailable.")
+        return {**dict(row), "effective": "NEXT_RENEWAL"}
 
     def create_order(
         self, principal_id: UUID, tenant_id: UUID, pack_id: UUID, idempotency_key: str
@@ -290,6 +1120,29 @@ class PostgresTopUps:
                     {"tenant": tenant_id, "account": account_id},
                 ).scalar_one(),
             )
+            subscription = (
+                connection.execute(
+                    text(
+                        """SELECT state, next_billing_at, platform_fee_payment_order_id
+                    FROM business_subscriptions
+                    WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {"tenant": tenant_id, "account": account_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                subscription is None
+                or subscription["state"] != "ACTIVE"
+                or not subscription["platform_fee_payment_order_id"]
+                or not subscription["next_billing_at"]
+                or subscription["next_billing_at"] <= now
+            ):
+                raise TopUpError(
+                    "PLATFORM_FEE_PAYMENT_REQUIRED",
+                    "Pay the prepaid platform fee before purchasing Wearo Tokens.",
+                )
             if not RECOMMENDATIONS[profile].eligible_offerings:
                 raise TopUpError(
                     "TOPUP_NOT_ELIGIBLE", "This operating profile has no eligible offering."
@@ -318,9 +1171,10 @@ class PostgresTopUps:
                         """SELECT purchased_tokens, promo_tokens, amount_minor, currency,
                               tax_rate_basis_points
                     FROM token_packs WHERE pack_id = :pack AND effective_from <= :now
-                      AND (effective_until IS NULL OR effective_until > :now)"""
+                      AND (effective_until IS NULL OR effective_until > :now)
+                      AND (business_type IS NULL OR business_type=:business_type)"""
                     ),
-                    {"pack": pack_id, "now": now},
+                    {"pack": pack_id, "now": now, "business_type": profile},
                 )
                 .mappings()
                 .one_or_none()
@@ -379,29 +1233,37 @@ class PostgresTopUps:
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                 {"key": f"consumer-topup:{account_id}:{key}"},
             )
-            existing = connection.execute(
-                text(
-                    """SELECT payment_order_id, provider_order_id, checkout_url, state,
+            existing = (
+                connection.execute(
+                    text(
+                        """SELECT payment_order_id, provider_order_id, checkout_url, state,
                               amount_minor, currency
                        FROM payment_orders
                        WHERE account_id=:account AND idempotency_key=:key"""
-                ),
-                {"account": account_id, "key": key},
-            ).mappings().one_or_none()
+                    ),
+                    {"account": account_id, "key": key},
+                )
+                .mappings()
+                .one_or_none()
+            )
             if existing:
                 return {**dict(existing), "key_id": self.gateway.key_id}
-            package = connection.execute(
-                text(
-                    """SELECT p.retail_package_id, p.minimum_amount_minor,
+            package = (
+                connection.execute(
+                    text(
+                        """SELECT p.retail_package_id, p.minimum_amount_minor,
                               p.gst_basis_points, p.currency, r.tokens_per_tryon
                        FROM retail_tryon_packages p
                        JOIN retail_tryon_prices r ON r.effective_until IS NULL
                                                 AND r.effective_from <= now()
                        WHERE p.retail_package_id=:package AND p.active=true
                        ORDER BY r.effective_from DESC LIMIT 1"""
-                ),
-                {"package": package_id},
-            ).mappings().one_or_none()
+                    ),
+                    {"package": package_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
             if package is None:
                 raise TopUpError("TOKEN_PACK_UNAVAILABLE", "Try-on package is unavailable.")
             base_amount = int(package["minimum_amount_minor"])
@@ -504,13 +1366,17 @@ class PostgresTopUps:
             raise TopUpError("PAYMENT_GATEWAY_UNAVAILABLE", "Payment verification is unavailable.")
         payment = fetch_payment(provider_payment_id)
         with self.engine.connect() as connection:
-            order = connection.execute(
-                text(
-                    """SELECT amount_minor, currency FROM payment_orders
+            order = (
+                connection.execute(
+                    text(
+                        """SELECT amount_minor, currency FROM payment_orders
                        WHERE provider_order_id=:provider"""
-                ),
-                {"provider": provider_order_id},
-            ).mappings().one_or_none()
+                    ),
+                    {"provider": provider_order_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
         if order is None:
             raise TopUpError("PAYMENT_ORDER_UNAVAILABLE", "Payment order is unavailable.")
         try:
@@ -562,13 +1428,9 @@ class PostgresTopUps:
         refund_amount = refund.get("amount")
         if not provider_order_id or not provider_payment_id:
             raise TopUpError("INVALID_PAYMENT_EVENT", "Payment identifiers are required.")
-        if status == "CONFIRMED" and (
-            not isinstance(payment_amount, int) or not payment_currency
-        ):
+        if status == "CONFIRMED" and (not isinstance(payment_amount, int) or not payment_currency):
             raise TopUpError("INVALID_PAYMENT_EVENT", "Payment amount and currency are required.")
-        if status == "REFUNDED" and (
-            not provider_refund_id or not isinstance(refund_amount, int)
-        ):
+        if status == "REFUNDED" and (not provider_refund_id or not isinstance(refund_amount, int)):
             raise TopUpError("INVALID_PAYMENT_EVENT", "Refund details are required.")
         event_id = event_id_header or f"{event_name}:{provider_refund_id or provider_payment_id}"
         return self._accept_verified_event(
@@ -747,21 +1609,41 @@ class PostgresTopUps:
                     .mappings()
                     .one()
                 )
-                rate = int(order["tax_rate_basis_points"] or 0)
-                tax_minor = (
-                    round(int(order["amount_minor"]) * rate / (10000 + rate)) if rate else 0
-                )
-                subtotal_minor = int(order["amount_minor"]) - tax_minor
+                line_items = order.get("line_items")
+                tax_exclusive_b2b = order["revenue_type"] in {
+                    "B2B_CHECKOUT",
+                    "B2B_TRYON_CREDITS",
+                    "SUBSCRIPTION",
+                }
+                if tax_exclusive_b2b and isinstance(line_items, list):
+                    subtotal_minor = sum(
+                        int(item.get("subtotal_minor", 0))
+                        for item in line_items
+                        if isinstance(item, dict)
+                    )
+                    tax_minor = sum(
+                        int(item.get("tax_minor", 0))
+                        for item in line_items
+                        if isinstance(item, dict)
+                    )
+                else:
+                    rate = int(order["tax_rate_basis_points"] or 0)
+                    tax_minor = (
+                        round(int(order["amount_minor"]) * rate / (10000 + rate)) if rate else 0
+                    )
+                    subtotal_minor = int(order["amount_minor"]) - tax_minor
                 invoice_id = uuid4()
                 connection.execute(
                     text(
                         """INSERT INTO invoices
                         (invoice_id, account_id, tenant_id, payment_order_id, invoice_number,
                          issued_at, subtotal_minor, tax_minor, amount_minor, currency,
-                         business_snapshot, tax_snapshot, document_url)
+                         business_snapshot, tax_snapshot, line_items, document_url)
                         VALUES (:invoice, :account, :tenant, :order, :number, :now, :subtotal,
                                 :tax, :total, :currency, CAST(:business AS jsonb),
-                                CAST(:tax_snapshot AS jsonb), :document_url)"""
+                                CAST(:tax_snapshot AS jsonb), CAST(:line_items AS jsonb),
+                                :document_url)
+                        ON CONFLICT (payment_order_id) DO NOTHING"""
                     ),
                     {
                         "invoice": invoice_id,
@@ -777,11 +1659,12 @@ class PostgresTopUps:
                         "business": json.dumps(dict(profile)),
                         "tax_snapshot": json.dumps(
                             {
-                                "rate_basis_points": rate,
+                                "rate_basis_points": int(order["tax_rate_basis_points"] or 0),
                                 "tax_minor": tax_minor,
-                                "tax_inclusive": True,
+                                "tax_inclusive": not tax_exclusive_b2b,
                             }
                         ),
+                        "line_items": json.dumps(line_items if tax_exclusive_b2b else []),
                         "document_url": (
                             f"/api/v1/business/tenants/{order['tenant_id']}"
                             f"/invoices/{invoice_id}.txt"
@@ -795,35 +1678,116 @@ class PostgresTopUps:
                 ),
                 {"now": now, "order": order["payment_order_id"]},
             )
-            if order["tenant_id"] is not None:
+            order_lines = order.get("line_items")
+            postpaid_platform_invoice = bool(
+                order["revenue_type"] == "SUBSCRIPTION"
+                and order.get("billing_period_end") is not None
+            )
+            renews_store_seats = bool(
+                (order["revenue_type"] == "SUBSCRIPTION" and not postpaid_platform_invoice)
+                or (
+                    order["revenue_type"] == "B2B_CHECKOUT"
+                    and isinstance(order_lines, list)
+                    and any(
+                        isinstance(item, dict) and item.get("code") == "STORE_SEATS"
+                        for item in order_lines
+                    )
+                )
+            )
+            if order["tenant_id"] is not None and renews_store_seats:
                 connection.execute(
                     text(
                         """UPDATE business_subscriptions
-                        SET state='ACTIVE', next_billing_at=CASE
-                              WHEN next_billing_at IS NULL OR next_billing_at < :now
-                              THEN :now + INTERVAL '1 month' ELSE next_billing_at END,
-                            trial_ends_at=NULL, updated_at=:now
+                        SET state='ACTIVE', next_billing_at=:now + INTERVAL '1 month',
+                            trial_ends_at=NULL, platform_fee_payment_order_id=:payment_order,
+                            store_seat_count=CASE WHEN :store_seats > 0 THEN :store_seats
+                              ELSE store_seat_count END,
+                            next_store_seat_count=NULL, plan_code=COALESCE(
+                              (SELECT plan_code FROM platform_pricing_settings
+                               WHERE pricing_id=:pricing_id), plan_code), updated_at=:now
                         WHERE tenant_id=:tenant AND account_id=:account"""
                     ),
-                    {"now": now, "tenant": order["tenant_id"], "account": order["account_id"]},
+                    {
+                        "now": now,
+                        "tenant": order["tenant_id"],
+                        "account": order["account_id"],
+                        "payment_order": order["payment_order_id"],
+                        "store_seats": int(order.get("store_seat_count") or 0),
+                        "pricing_id": order.get("platform_pricing_id"),
+                    },
+                )
+            elif order["tenant_id"] is not None and postpaid_platform_invoice:
+                connection.execute(
+                    text(
+                        """UPDATE business_subscriptions
+                           SET state='ACTIVE', platform_fee_payment_order_id=:payment_order,
+                               updated_at=:now
+                           WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {
+                        "now": now,
+                        "tenant": order["tenant_id"],
+                        "account": order["account_id"],
+                        "payment_order": order["payment_order_id"],
+                    },
                 )
             connection.execute(
                 text(
                     """INSERT INTO audit_events
                     (account_id, tenant_id, actor_type, action, target_type,
                      target_id, reason, occurred_at)
-                    VALUES (:account, :tenant, 'SYSTEM', 'WALLET_TOPUP_CREDITED',
-                            'PAYMENT_ORDER', :order,
-                            'Gateway-confirmed payment credited the wallet.', :now)"""
+                    VALUES (:account, :tenant, 'SYSTEM', :action,
+                            'PAYMENT_ORDER', :order, :reason, :now)"""
                 ),
                 {
                     "account": order["account_id"],
                     "tenant": order["tenant_id"],
                     "order": order["payment_order_id"],
+                    "action": (
+                        "BUSINESS_POSTPAID_PLATFORM_INVOICE_PAID"
+                        if postpaid_platform_invoice
+                        else (
+                            "BUSINESS_B2B_TRYON_CREDITS_CONFIRMED"
+                            if order["revenue_type"] == "B2B_TRYON_CREDITS"
+                            else (
+                                "BUSINESS_B2B_CHECKOUT_CONFIRMED"
+                                if order["revenue_type"] == "B2B_CHECKOUT"
+                                else (
+                                    "BUSINESS_PLATFORM_FEE_PAID"
+                                    if order["revenue_type"] == "SUBSCRIPTION"
+                                    else "WALLET_TOPUP_CREDITED"
+                                )
+                            )
+                        )
+                    ),
+                    "reason": (
+                        "Gateway-confirmed payment settled the postpaid platform invoice."
+                        if postpaid_platform_invoice
+                        else (
+                            "Gateway-confirmed payment credited prepaid B2B try-ons."
+                            if order["revenue_type"] == "B2B_TRYON_CREDITS"
+                            else (
+                                "Gateway-confirmed business checkout recorded store seats "
+                                "and try-on credits."
+                                if order["revenue_type"] == "B2B_CHECKOUT"
+                                else (
+                                    "Gateway-confirmed prepaid platform fee activated "
+                                    "business access."
+                                    if order["revenue_type"] == "SUBSCRIPTION"
+                                    else "Gateway-confirmed payment credited the wallet."
+                                )
+                            )
+                        )
+                    ),
                     "now": now,
                 },
             )
-        return {"accepted": True, "credited": True, "receipt_id": receipt_id}
+        return {
+            "accepted": True,
+            "credited": order["revenue_type"] != "SUBSCRIPTION",
+            "activated": renews_store_seats or postpaid_platform_invoice,
+            "receipt_id": receipt_id,
+        }
 
     @staticmethod
     def _apply_refund(
@@ -932,6 +1896,21 @@ class PostgresTopUps:
             ),
             {"now": now, "order": order["payment_order_id"]},
         )
+        if order["revenue_type"] == "SUBSCRIPTION" and order["tenant_id"] is not None:
+            execute(
+                text(
+                    """UPDATE business_subscriptions
+                    SET state='PAYMENT_DUE', platform_fee_payment_order_id=NULL, updated_at=:now
+                    WHERE tenant_id=:tenant AND account_id=:account
+                      AND platform_fee_payment_order_id=:order"""
+                ),
+                {
+                    "now": now,
+                    "tenant": order["tenant_id"],
+                    "account": order["account_id"],
+                    "order": order["payment_order_id"],
+                },
+            )
         execute(
             text(
                 """UPDATE payment_reconciliation_cases
@@ -945,14 +1924,23 @@ class PostgresTopUps:
                 """INSERT INTO audit_events
                 (account_id, tenant_id, actor_type, action, target_type,
                  target_id, reason, occurred_at)
-                VALUES (:account, :tenant, 'SYSTEM', 'WALLET_REFUND_REVERSED',
-                        'PAYMENT_ORDER', :order,
-                        'Gateway-confirmed refund reversed the original wallet credit.', :now)"""
+                VALUES (:account, :tenant, 'SYSTEM', :action,
+                        'PAYMENT_ORDER', :order, :reason, :now)"""
             ),
             {
                 "account": order["account_id"],
                 "tenant": order["tenant_id"],
                 "order": order["payment_order_id"],
+                "action": (
+                    "BUSINESS_PLATFORM_FEE_REFUNDED"
+                    if order["revenue_type"] == "SUBSCRIPTION"
+                    else "WALLET_REFUND_REVERSED"
+                ),
+                "reason": (
+                    "Gateway-confirmed platform-fee refund removed prepaid business access."
+                    if order["revenue_type"] == "SUBSCRIPTION"
+                    else "Gateway-confirmed refund reversed the original wallet credit."
+                ),
                 "now": now,
             },
         )
@@ -1011,9 +1999,10 @@ class PostgresTopUps:
     def consumer_order_status(self, account_id: UUID, payment_order_id: UUID) -> dict[str, object]:
         def read_order() -> dict[str, object] | None:
             with self.engine.connect() as connection:
-                current = connection.execute(
-                    text(
-                        """SELECT o.payment_order_id, o.provider_order_id, o.state,
+                current = (
+                    connection.execute(
+                        text(
+                            """SELECT o.payment_order_id, o.provider_order_id, o.state,
                                   o.amount_minor, o.currency,
                                   o.purchased_tokens + o.promo_tokens AS tokens,
                                   r.receipt_id, r.receipt_number, r.issued_at AS paid_at
@@ -1022,9 +2011,12 @@ class PostgresTopUps:
                              ON r.payment_order_id=o.payment_order_id
                            WHERE o.payment_order_id=:order AND o.account_id=:account
                              AND o.tenant_id IS NULL"""
-                    ),
-                    {"order": payment_order_id, "account": account_id},
-                ).mappings().one_or_none()
+                        ),
+                        {"order": payment_order_id, "account": account_id},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
             return dict(current) if current else None
 
         row = read_order()
@@ -1040,8 +2032,7 @@ class PostgresTopUps:
                     if (payment.get("captured") is True or payment.get("status") == "captured")
                     and str(payment.get("order_id", "")) == str(row["provider_order_id"])
                     and int(payment.get("amount", -1)) == int(row["amount_minor"])
-                    and str(payment.get("currency", "")).upper()
-                    == str(row["currency"]).upper()
+                    and str(payment.get("currency", "")).upper() == str(row["currency"]).upper()
                 ),
                 None,
             )
@@ -1083,6 +2074,158 @@ class PostgresTopUps:
                 {"account": account_id, "tenant": tenant_id},
             ).mappings()
             return {"items": tuple(dict(row) for row in rows)}
+
+    def billing_history(
+        self, principal_id: UUID, tenant_id: UUID, billing_month: date
+    ) -> dict[str, object]:
+        """Return a business's monthly bills, prepaid purchases, and current accrual."""
+        period_start = datetime(billing_month.year, billing_month.month, 1, tzinfo=UTC)
+        next_month = (
+            date(billing_month.year + 1, 1, 1)
+            if billing_month.month == 12
+            else date(billing_month.year, billing_month.month + 1, 1)
+        )
+        period_end = datetime(next_month.year, next_month.month, 1, tzinfo=UTC)
+        now = datetime.now(UTC)
+        projected_through: datetime | None = None
+
+        with self.engine.connect() as connection:
+            try:
+                account_id = require_tenant_scope(connection, principal_id, tenant_id).account_id
+            except TenantScopeError:
+                raise TopUpError("BILLING_HISTORY_UNAVAILABLE", "Resource unavailable.") from None
+            outstanding = (
+                connection.execute(
+                    text(
+                        """SELECT COALESCE(sum(amount_minor), 0) AS amount_minor,
+                                  count(*) AS bill_count,
+                                  COALESCE(sum(amount_minor) FILTER (WHERE due_at < :now), 0)
+                                    AS overdue_minor,
+                                  count(*) FILTER (WHERE due_at < :now) AS overdue_count
+                           FROM payment_orders
+                           WHERE account_id=:account AND tenant_id=:tenant
+                             AND revenue_type='SUBSCRIPTION' AND state='PENDING'"""
+                    ),
+                    {"account": account_id, "tenant": tenant_id, "now": now},
+                )
+                .mappings()
+                .one()
+            )
+            platform_billings = tuple(
+                connection.execute(
+                    text(
+                        """SELECT o.payment_order_id, o.state, o.amount_minor, o.currency, o.due_at,
+                                  o.billing_period_start, o.billing_period_end,
+                                  invoice.invoice_id, invoice.invoice_number,
+                                  receipt.issued_at AS paid_at
+                           FROM payment_orders o
+                           LEFT JOIN invoices invoice ON invoice.payment_order_id=o.payment_order_id
+                           LEFT JOIN payment_receipts receipt
+                             ON receipt.payment_order_id=o.payment_order_id
+                           WHERE o.account_id=:account AND o.tenant_id=:tenant
+                             AND o.revenue_type='SUBSCRIPTION'
+                             AND o.billing_period_start >= :period_start
+                             AND o.billing_period_start < :period_end
+                           ORDER BY o.billing_period_start DESC, o.created_at DESC"""
+                    ),
+                    {
+                        "account": account_id,
+                        "tenant": tenant_id,
+                        "period_start": period_start,
+                        "period_end": period_end,
+                    },
+                ).mappings()
+            )
+            tryon_purchases = tuple(
+                connection.execute(
+                    text(
+                        """SELECT o.payment_order_id, o.state, o.amount_minor, o.currency,
+                                  o.revenue_type, o.try_on_count,
+                                  COALESCE(o.purchased_tokens, 0) + COALESCE(o.promo_tokens, 0)
+                                    AS ordered_tokens,
+                                  receipt.receipt_number, receipt.issued_at AS paid_at, o.created_at
+                           FROM payment_orders o
+                           LEFT JOIN payment_receipts receipt
+                             ON receipt.payment_order_id=o.payment_order_id
+                           WHERE o.account_id=:account AND o.tenant_id=:tenant
+                             AND o.revenue_type IN
+                               ('B2B_TRYON_CREDITS', 'B2B_CHECKOUT', 'TOKEN_PURCHASE')
+                             AND o.created_at >= :period_start AND o.created_at < :period_end
+                           ORDER BY o.created_at DESC, o.payment_order_id DESC"""
+                    ),
+                    {
+                        "account": account_id,
+                        "tenant": tenant_id,
+                        "period_start": period_start,
+                        "period_end": period_end,
+                    },
+                ).mappings()
+            )
+            projection_rows: tuple[dict[str, object], ...] = ()
+            if period_start <= now < period_end:
+                projected_through = min(
+                    period_end,
+                    datetime(now.year, now.month, now.day, tzinfo=UTC) + timedelta(days=1),
+                )
+                projection_rows = tuple(
+                    dict(row)
+                    for row in connection.execute(
+                        text(
+                            """SELECT monthly_fee_minor, gst_basis_points, active_from, active_until
+                               FROM business_store_fee_periods
+                               WHERE account_id=:account AND tenant_id=:tenant
+                                 AND active_from < :projected_through
+                                 AND (active_until IS NULL OR active_until > :period_start)"""
+                        ),
+                        {
+                            "account": account_id,
+                            "tenant": tenant_id,
+                            "period_start": period_start,
+                            "projected_through": projected_through,
+                        },
+                    ).mappings()
+                )
+
+        subtotal_minor = tax_minor = active_days = 0
+        if projected_through is not None:
+            days_in_month = monthrange(billing_month.year, billing_month.month)[1]
+            for row in projection_rows:
+                active_from = max(cast(datetime, row["active_from"]), period_start)
+                active_until = min(
+                    cast(datetime | None, row["active_until"]) or period_end, projected_through
+                )
+                days = max((active_until.date() - active_from.date()).days, 1)
+                subtotal = round(cast(int, row["monthly_fee_minor"]) * days / days_in_month)
+                subtotal_minor += subtotal
+                tax_minor += round(subtotal * cast(int, row["gst_basis_points"]) / 10_000)
+                active_days += days
+        return {
+            "billing_month": billing_month.replace(day=1),
+            "is_current_month": bool(period_start <= now < period_end),
+            "projected_through": projected_through,
+            "summary": {
+                "outstanding_platform_minor": cast(int, outstanding["amount_minor"]),
+                "outstanding_platform_count": cast(int, outstanding["bill_count"]),
+                "overdue_platform_minor": cast(int, outstanding["overdue_minor"]),
+                "overdue_platform_count": cast(int, outstanding["overdue_count"]),
+                "current_prorated_minor": subtotal_minor + tax_minor,
+                "platform_billings_minor": sum(
+                    cast(int, row["amount_minor"]) for row in platform_billings
+                ),
+                "tryon_purchases_minor": sum(
+                    cast(int, row["amount_minor"]) for row in tryon_purchases
+                ),
+            },
+            "current_prorated": {
+                "active_store_periods": len(projection_rows),
+                "active_days": active_days,
+                "subtotal_minor": subtotal_minor,
+                "tax_minor": tax_minor,
+                "amount_minor": subtotal_minor + tax_minor,
+            },
+            "platform_billings": tuple(dict(row) for row in platform_billings),
+            "tryon_purchases": tuple(dict(row) for row in tryon_purchases),
+        }
 
     def receipt(self, principal_id: UUID, tenant_id: UUID, receipt_id: UUID) -> dict[str, object]:
         with self.engine.connect() as connection:

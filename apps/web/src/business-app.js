@@ -91,6 +91,7 @@ const sections = [
   ["stores", "Stores", "⌂"],
   ["agents", "Agent transfers", "♧"],
   ["billing", "Plans & billing", "▤"],
+  ["history", "History", "◷"],
   ["settings", "Settings", "⚙"],
 ];
 
@@ -284,7 +285,7 @@ function dashboardView() {
       <div class="metric-grid overview-metrics">
         <article class="metric-card--tokens"><div><p>Total try-ons</p><span class="metric-icon">＋</span></div><strong id="overview-total-tryons">—</strong><small>Consumed try-ons plus your estimated remaining capacity</small></article>
         <article class="metric-card--tokens"><div><p>Try-ons consumed</p><span class="metric-icon">−</span></div><strong id="overview-tryons-consumed">—</strong><small>Completed try-ons in the selected period</small></article>
-        <article class="metric-card--tokens"><div><p>Average cost per try-on</p><span class="metric-icon">$</span></div><strong id="overview-average-cost">—</strong><small>Based on the models used for completed try-ons</small></article>
+        <article class="metric-card--tokens"><div><p>Average cost per try-on</p><span class="metric-icon">$</span></div><strong id="overview-average-cost">—</strong><small id="overview-average-cost-help">Based on the models used for completed try-ons</small></article>
         <article class="metric-card--tokens"><div><p>Try-ons remaining</p><span class="metric-icon">≈</span></div><strong id="overview-tryons-remaining">—</strong><small>Estimated from your current available balance</small></article>
       </div>
       <div class="hero-actions"><a class="button button--primary" href="/business/billing#token-topup">Add more try-ons</a></div>
@@ -334,6 +335,7 @@ async function loadOverviewUsage(dateRange = {}) {
     average_tryons: document.querySelector("#overview-average-tryons"),
     average_hourly: document.querySelector("#overview-average-hourly"),
   };
+  const averageCostHelp = document.querySelector("#overview-average-cost-help");
   const selectedLabel = document.querySelector("#overview-tryons-selected-label");
   if (!fields.total_tryons) return;
   const tenantId = localStorage.getItem("wearo_business_tenant_id");
@@ -352,9 +354,15 @@ async function loadOverviewUsage(dateRange = {}) {
       ? "Rate unavailable"
       : String(consumedTryons + remainingTryons);
     fields.tryons_consumed.textContent = String(consumedTryons);
-    fields.average_cost.textContent = usage.average_provider_cost_usd_micros == null
-      ? "Not available"
-      : `$${(Number(usage.average_provider_cost_usd_micros) / 1_000_000).toFixed(4)}`;
+    const hasAverageCost = usage.average_provider_cost_usd_micros != null;
+    fields.average_cost.textContent = hasAverageCost
+      ? `$${(Number(usage.average_provider_cost_usd_micros) / 1_000_000).toFixed(4)}`
+      : "—";
+    if (averageCostHelp) {
+      averageCostHelp.textContent = hasAverageCost
+        ? "Based on the models used for completed try-ons"
+        : "Available after your first completed try-on";
+    }
     fields.tryons_remaining.textContent = remainingTryons == null
       ? "Rate unavailable"
       : String(remainingTryons);
@@ -906,7 +914,7 @@ function storesView() {
     const storeId = match[1] === "new" ? "" : match[1].replace(/\/edit$/i, "");
     return `<header class="page-heading store-editor-heading"><div><a class="back-link" href="/business/stores">← Back to stores</a><p class="eyebrow">Business structure</p><h1 id="store-form-title">${storeId ? "Edit store" : "Add store"}</h1><p>${storeId ? "Update store details and administrator access." : "Create a store and assign its administrator."}</p></div></header>
       <section class="panel store-editor"><div class="panel__heading"><div><h2>Store details</h2><p>Store administrators can sign in at <strong>/store</strong> using either their email or mobile.</p></div></div>
-      <form id="store-form" data-store-id="${storeId}"><div class="store-form-grid"><label>Store name<input name="name" maxlength="120" autocomplete="organization" required /><small class="field-help">The name shown to agents and the store administrator.</small></label><label>Store code<input name="code" maxlength="40" placeholder="indiranagar" pattern="[a-z0-9-]+" required /><small class="field-help">Lowercase letters, numbers, and hyphens.</small></label><label>Admin email<input name="adminEmail" type="email" autocomplete="email" required /><small class="field-help">Used for email OTP sign-in.</small></label><label>Admin mobile<input name="adminMobile" type="tel" autocomplete="tel" placeholder="+919876543210" required /><small class="field-help">Include the international country code.</small></label></div>
+      <form id="store-form" data-store-id="${storeId}"><div class="store-form-grid"><label>Store name<input name="name" maxlength="120" autocomplete="organization" required /><small class="field-help">The name shown to agents and the store administrator.</small></label><label>Store code<input name="code" maxlength="40" placeholder="indiranagar" pattern="[a-z0-9-]+" required /><small class="field-help">Lowercase letters, numbers, and hyphens.</small></label><label>Admin email<input name="adminEmail" type="email" autocomplete="email" required /><small class="field-help">Used for email OTP sign-in.</small></label><label>Admin mobile<input name="adminMobile" type="tel" autocomplete="tel" placeholder="+919876543210" required /><small class="field-help">Include the international country code.</small></label><label>Store status<select name="status"><option value="ACTIVE">Active</option><option value="DISABLED">Disabled</option></select><small class="field-help">Disabled stores do not consume an active seat and can be enabled again later.</small></label></div>
       <div class="form-actions store-form-actions"><button class="button button--primary" type="submit">${storeId ? "Save changes" : "Add store"}</button><a class="button button--quiet" href="/business/stores">Cancel</a></div><p id="store-status" class="form-status" role="status" aria-live="polite"></p></form></section>`;
   }
   return `<header class="page-heading"><div><p class="eyebrow">Business structure</p><h1>Stores</h1><p>Manage your stores and their administrators.</p></div><a class="button button--primary" href="/business/stores/new">Add store</a></header>
@@ -957,81 +965,174 @@ function setupStores() {
       form.elements.code.value = store.code;
       form.elements.adminEmail.value = store.admin_email || "";
       form.elements.adminMobile.value = store.admin_mobile || "";
+      form.elements.status.value = store.status || "ACTIVE";
       document.querySelector("#store-form-title").textContent = `Edit ${store.name}`;
       status.textContent = "";
     }).catch((error) => { status.textContent = error.message; });
   }
-  form.addEventListener("submit", async (event) => { event.preventDefault(); status.textContent = id ? "Saving changes…" : "Adding store…"; try { await businessApi(`/business/tenants/${localStorage.getItem("wearo_business_tenant_id")}/stores${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.elements.name.value, code: form.elements.code.value, admin_email: form.elements.adminEmail.value, admin_mobile: form.elements.adminMobile.value }) }); window.history.pushState({}, "", "/business/stores"); renderBusinessApp(document.querySelector("#app"), "/business/stores"); } catch (error) { status.textContent = error.message; } });
+  form.addEventListener("submit", async (event) => { event.preventDefault(); status.textContent = id ? "Saving changes…" : "Adding store…"; try { await businessApi(`/business/tenants/${localStorage.getItem("wearo_business_tenant_id")}/stores${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.elements.name.value, code: form.elements.code.value, admin_email: form.elements.adminEmail.value, admin_mobile: form.elements.adminMobile.value, status: form.elements.status.value }) }); window.history.pushState({}, "", "/business/stores"); renderBusinessApp(document.querySelector("#app"), "/business/stores"); } catch (error) { status.textContent = error.message; } });
 }
 
 function billingView() {
   return `
-    <header class="page-heading"><div><p class="eyebrow">Plans & billing</p><h1>Choose how you want to launch.</h1><p>Select a plan for evaluation. No charge occurs until a payment provider is connected and checkout is confirmed.</p></div></header>
-    <section class="business-payment-intro" aria-labelledby="business-payment-title">
-      <div><p class="eyebrow">Payment-ready information</p><h2 id="business-payment-title">Platform access and try-on usage stay separate.</h2><p>Future business pricing will combine a monthly or annual platform fee with usage-based Wearo Tokens. Final fees, taxes, renewal dates, and credit validity will be shown before an authorised owner accepts an order.</p></div>
-      <div class="business-payment-intro__facts"><span><strong>15%</strong> planned annual platform-fee discount</span><span><strong>7 days</strong> payment grace before try-on suspension</span></div>
-    </section>
-    <section class="business-policy-grid" aria-label="Business commercial policy summary">
-      <article class="panel"><span class="business-policy-card__number">01</span><h2>Platform fee</h2><p>Covers workspace access, stores, team controls, analytics, billing records, and support. Monthly and annual amounts are not yet published.</p></article>
-      <article class="panel"><span class="business-policy-card__number">02</span><h2>Usage rate</h2><p id="business-retail-tryon-rate">Loading the published website rate…</p></article>
-      <article class="panel"><span class="business-policy-card__number">03</span><h2>Estimated duration</h2><p>When sufficient usage exists, Wearo will show remaining credits, average daily successful try-ons, and an estimated number of days remaining.</p></article>
-      <article class="panel"><span class="business-policy-card__number">04</span><h2>Payment due</h2><p>Payment reminders continue during a seven-calendar-day grace period. After that, new try-ons may be suspended while billing, reports, exports, and support remain accessible.</p></article>
-      <article class="panel"><span class="business-policy-card__number">05</span><h2>Refunds and recredits</h2><p>Failed, cancelled-before-processing, and non-delivered actions are recredited. Duplicate or incorrect payments and undelivered paid services are reviewed for refund to the original payment method.</p></article>
-      <article class="panel"><span class="business-policy-card__number">06</span><h2>Service delivery</h2><p>Activation, integrations, usage rates, support levels, renewal, cancellation, data export, and retention terms will be documented in the accepted business order.</p></article>
-    </section>
-    <section class="panel business-policy-notice" role="note"><div><h2>No subscription or checkout yet</h2><p>These details explain the intended commercial rules. Selecting an evaluation option does not create a paid subscription, save a payment method, or charge the business.</p></div><span class="status-chip">Information only</span></section>
-    <section class="plan-grid">
-      <article class="plan-card"><p class="plan-card__name">Pilot</p><h2>₹0 <small>/ beta</small></h2><p>Validate the experience with your internal team.</p><ul><li>1 workspace</li><li>Up to 50 evaluation looks</li><li>Quality report</li></ul><button class="button button--quiet plan-select" data-plan="Pilot" type="button">Select pilot</button></article>
-      <article class="plan-card plan-card--featured"><span class="plan-badge">Recommended</span><p class="plan-card__name">Launch</p><h2>Custom</h2><p>Customer-facing rollout with operational support.</p><ul><li>Production usage allowance</li><li>Team access and analytics</li><li>Launch readiness review</li></ul><button class="button button--primary plan-select" data-plan="Launch" type="button">Request checkout</button></article>
-      <article class="plan-card"><p class="plan-card__name">Scale</p><h2>Contact us</h2><p>Multiple storefronts and higher-volume workflows.</p><ul><li>Multiple workspaces</li><li>Priority quality evaluation</li><li>Custom retention controls</li></ul><button class="button button--quiet plan-select" data-plan="Scale" type="button">Talk to sales</button></article>
-    </section>
-    <section class="panel billing-note" aria-labelledby="usage-heading"><div><h2 id="usage-heading">Plan usage</h2><p id="plan-usage-summary">Loading plan, used credits, and remaining preview allowance…</p><p id="plan-action-effect"></p></div><span id="plan-code" class="status-chip">Loading</span></section>
-    <section class="panel billing-note" aria-labelledby="try-on-control-heading"><div><h2 id="try-on-control-heading">Try-on availability</h2><p id="try-on-control-copy">Loading current availability…</p><p id="try-on-control-status" class="form-status" role="status" aria-live="polite"></p></div><div class="form-actions"><span id="try-on-status" class="status-chip">Loading</span><button id="pause-try-ons" class="button button--quiet" type="button">Pause Try-ons</button><button id="resume-try-ons" class="button button--primary" type="button" hidden>Resume Try-ons</button><button id="cancel-subscription" class="button button--danger" type="button">Cancel Subscription</button></div></section>
-    <dialog id="business-subscription-dialog" class="cancellation-dialog" aria-labelledby="business-subscription-dialog-title" aria-describedby="business-subscription-dialog-description">
-      <div class="cancellation-dialog__panel">
-        <header><div><p class="eyebrow">Plans &amp; billing</p><h2 id="business-subscription-dialog-title"></h2></div><button id="close-business-subscription-dialog" class="camera-dialog__close" type="button" aria-label="Close confirmation">×</button></header>
-        <div id="business-subscription-dialog-description" class="cancellation-dialog__details"><p id="business-subscription-dialog-copy"></p><p>No business, user, profile, or try-on data will be deleted.</p></div>
-        <div class="cancellation-dialog__actions">
-          <button id="keep-business-subscription" class="button button--quiet" type="button">Keep Subscription</button>
-          <button id="confirm-business-subscription-action" class="button button--danger" type="button">Cancel Subscription</button>
-        </div>
-      </div>
-    </dialog>
-    <section class="panel"><div class="panel__heading"><div><h2>Wearo Token action rates</h2><p>Wearo Tokens price product actions; they are not model text tokens.</p></div></div><div id="action-rate-list" class="settings-list" aria-live="polite">Loading published rates…</div></section>
-    <section class="panel"><div class="panel__heading"><div><h2>Refund and recredit policy</h2><p>Eligible reversals restore Wearo Tokens and appear in transaction history.</p></div></div><div id="recredit-policy" class="settings-list" aria-live="polite">Loading policy…</div></section>
-    <section class="panel panel--wide"><div class="panel__heading"><div><h2>Token transaction history</h2><p>Reconcile purchases, promotional credits, consumption, refunds, and expiry.</p></div><a id="transaction-download" class="button button--quiet" href="#">Download CSV</a></div><form id="transaction-filters" class="filter-row"><label>Type<select name="category"><option value="">All transactions</option><option value="PURCHASE">Purchases</option><option value="PROMOTIONAL_CREDIT">Promotional credits</option><option value="CONSUMPTION">Consumption</option><option value="REFUND">Refunds</option><option value="EXPIRY">Expiry</option></select></label><label>From<input name="dateFrom" type="date" /></label><label>To<input name="dateTo" type="date" /></label><button class="button button--quiet" type="submit">Apply filters</button></form><p id="transaction-reconciliation" class="form-status" aria-live="polite"></p><div id="transaction-history" class="settings-list" aria-live="polite">Loading transactions…</div></section>
-    <section id="token-topup" class="panel"><div class="panel__heading"><div><h2>Secure token top-up</h2><p>Tokens are credited only after the payment gateway confirms payment. Estimates use published rates; actual token costs vary by action.</p></div></div><p id="topup-estimate-summary">Loading current try-on estimate…</p><div id="topup-packs" class="settings-list" aria-live="polite">Loading available packs…</div><p id="topup-status" class="form-status" role="status"></p></section>
+    <header class="page-heading"><div><p class="eyebrow">Plans & billing</p><h1>Postpaid platform fees. Prepaid try-ons.</h1><p>Platform fees are invoiced monthly and prorated from each store’s active dates. Try-on credits are bought separately and carry forward.</p></div></header>
+    <section class="panel" aria-labelledby="b2b-platform-billing-heading"><div class="panel__heading"><div><h2 id="b2b-platform-billing-heading">Platform billing</h2><p id="b2b-pricing-summary">Loading your platform billing…</p></div></div><div id="b2b-platform-invoice" class="settings-list" aria-live="polite">Loading current invoice…</div></section>
+    <section class="panel" aria-labelledby="b2b-tryon-heading"><div class="panel__heading"><div><h2 id="b2b-tryon-heading">Add prepaid try-ons</h2><p>Buy the quantity you need. Credits have no expiry and are independent of your platform invoice.</p></div></div><form id="b2b-tryon-checkout-form" class="store-form-grid"><label>Try-ons to add<input name="tryOns" type="number" min="1" max="100000000" value="1" required /></label><div class="admin-retail-pricing__preview"><small>GST-exclusive quote</small><strong id="b2b-tryon-total">Loading…</strong><span id="b2b-tryon-breakdown"></span></div><div class="form-actions"><button class="button button--primary" type="submit">Continue to secure payment</button></div><p id="b2b-tryon-status" class="form-status" role="status" aria-live="polite"></p></form></section>
+    <section class="panel"><div class="panel__heading"><div><h2>Refund and recredit policy</h2><p>Eligible failed or undelivered try-ons are recredited automatically.</p></div></div><div id="recredit-policy" class="settings-list" aria-live="polite">Loading policy…</div></section>
     <section class="panel"><div class="panel__heading"><div><h2>Payment reconciliation</h2><p>Track failed payments, refunds, invoice state, and discrepancies.</p></div></div><div id="payment-reconciliation" class="settings-list" aria-live="polite">Loading payment status…</div></section>
-    <section class="panel billing-note"><div><h2>Payment method</h2><p>No payment method connected. Wearo will never mark a plan paid from this screen until server-verified checkout is available.</p></div><span class="status-chip">Not connected</span><p id="billing-status" class="form-status" role="status" aria-live="polite"></p></section>`;
+    <section class="business-policy-grid" aria-label="Business commercial policy summary">
+      <article class="panel"><span class="business-policy-card__number">01</span><h2>Platform fees</h2><p>Each active store is charged only for its active dates in the month. Disabling a store stops future prorated charges.</p></article>
+      <article class="panel"><span class="business-policy-card__number">02</span><h2>Try-on credits</h2><p>Credits carry forward without expiry and are charged only on successful delivery.</p></article>
+      <article class="panel"><span class="business-policy-card__number">03</span><h2>GST</h2><p>All B2B prices are GST-exclusive. The final amount includes the configured GST shown in your quote and tax invoice.</p></article>
+    </section>`;
 }
 
-async function loadBusinessUsage() {
-  const summary = document.querySelector("#plan-usage-summary");
-  const effect = document.querySelector("#plan-action-effect");
-  const plan = document.querySelector("#plan-code");
-  if (!summary || !effect || !plan) return;
+function historyView() {
+  return `
+    <header class="page-heading"><div><p class="eyebrow">History</p><h1>Transaction history</h1><p>Review token purchases, usage, refunds, and expiry for your business.</p></div></header>
+    <section class="panel panel--wide business-billing-history"><div class="panel__heading"><div><p class="eyebrow">Billing at a glance</p><h2>Platform bills &amp; prepaid try-ons</h2><p>Review open platform bills, this month’s prorated amount, and billing activity by month.</p></div></div><div id="business-billing-highlights" class="business-billing-highlights" aria-live="polite">Loading billing highlights…</div><form id="business-billing-history-filter" class="filter-row"><label>Billing month<input name="billingMonth" type="month" required /></label><button class="button button--quiet" type="submit">View month</button></form><div class="business-billing-history__tables"><section><h3>Platform bills</h3><div id="business-platform-billing-history" class="settings-list">Loading platform bills…</div></section><section><h3>Prepaid try-on purchases</h3><div id="business-tryon-purchase-history" class="settings-list">Loading try-on purchases…</div></section></div></section>
+    <section class="panel panel--wide"><div class="panel__heading"><div><h2>Token transaction history</h2><p>Reconcile purchases, promotional credits, consumption, refunds, and expiry.</p></div><a id="transaction-download" class="button button--quiet" href="#">Download CSV</a></div><form id="transaction-filters" class="filter-row"><label>Type<select name="category"><option value="">All transactions</option><option value="PURCHASE">Purchases</option><option value="PROMOTIONAL_CREDIT">Promotional credits</option><option value="CONSUMPTION">Consumption</option><option value="REFUND">Refunds</option><option value="EXPIRY">Expiry</option></select></label><label>From<input name="dateFrom" type="date" /></label><label>To<input name="dateTo" type="date" /></label><button class="button button--quiet" type="submit">Apply filters</button></form><p id="transaction-reconciliation" class="form-status" aria-live="polite"></p><div id="transaction-history" class="settings-list" aria-live="polite">Loading transactions…</div></section>`;
+}
+
+async function setupB2BCheckout() {
   const tenantId = localStorage.getItem("wearo_business_tenant_id");
-  if (!tenantId) {
-    plan.textContent = "Sign in required";
-    summary.textContent = "Open an authenticated workspace to view its current usage.";
-    effect.textContent = "No payment or token debit has been attempted.";
+  const form = document.querySelector("#b2b-tryon-checkout-form");
+  const summary = document.querySelector("#b2b-pricing-summary");
+  const invoice = document.querySelector("#b2b-platform-invoice");
+  const total = document.querySelector("#b2b-tryon-total");
+  const breakdown = document.querySelector("#b2b-tryon-breakdown");
+  const status = document.querySelector("#b2b-tryon-status");
+  if (!tenantId || !form || !summary || !invoice || !total || !breakdown || !status) return;
+  let context;
+  try {
+    context = await businessApi(`/business/tenants/${tenantId}/platform-fee`);
+  } catch (error) {
+    summary.textContent = error.message;
     return;
   }
-  try {
-    const response = await fetch(`/api/v1/business/tenants/${tenantId}/usage?action_code=TRY_ON`);
-    if (!response.ok) throw new Error("Usage is temporarily unavailable.");
-    const usage = await response.json();
-    plan.textContent = usage.plan_code;
-    const remaining = usage.previews_remaining ?? "Unlimited or token-based";
-    summary.textContent = `${usage.previews_used} previews used · ${remaining} remaining · ${usage.token_balance} Wearo Tokens available.`;
-    effect.textContent = usage.action_cost
-      ? `A try-on currently costs ${usage.action_cost} tokens. After one try-on, approximately ${usage.balance_after_action} tokens would remain.`
-      : "No active try-on rate is published. A billable preview cannot be started.";
-  } catch (error) {
-    plan.textContent = "Unavailable";
-    summary.textContent = error.message;
-    effect.textContent = "Refresh to try again; no usage was consumed.";
+  if (!context.available) {
+    summary.textContent = context.message || "Business pricing is not available.";
+    form.querySelector("button").disabled = true;
+    return;
   }
+  const tryOns = form.elements.tryOns;
+  const money = (minor) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(minor) / 100);
+  const renderQuote = () => {
+    const tryOnCount = Math.max(1, Number(tryOns.value || 1));
+    const tryOnSubtotal = tryOnCount * Number(context.try_on_price_minor);
+    const tax = Math.round(tryOnSubtotal * Number(context.try_on_gst_basis_points) / 10000);
+    total.textContent = `${money(tryOnSubtotal + tax)} total`;
+    breakdown.textContent = `${tryOnCount} × ${money(context.try_on_price_minor)} · Subtotal ${money(tryOnSubtotal)} + GST ${money(tax)}`;
+  };
+  summary.textContent = `${context.business_type.replaceAll("_", " ")} · ${money(context.store_fee_minor)} per active store/month + ${(Number(context.gst_basis_points) / 100).toFixed(2)}% GST. ${context.active_store_count} active store${Number(context.active_store_count) === 1 ? "" : "s"}. Your next monthly invoice will cover active dates through ${new Date(context.next_billing_at).toLocaleDateString()}.`;
+  const pending = context.pending_platform_invoice;
+  invoice.innerHTML = pending
+    ? `<strong>Platform invoice due ${escapeHtml(new Date(pending.due_at).toLocaleDateString())}</strong><p>${escapeHtml(money(pending.amount_minor))} for ${escapeHtml(new Date(pending.billing_period_start).toLocaleDateString())} to ${escapeHtml(new Date(pending.billing_period_end).toLocaleDateString())}.</p>${pending.checkout_url ? `<a class="button button--quiet" href="${escapeHtml(pending.checkout_url)}" target="_blank" rel="noopener">Pay platform invoice</a>` : '<button id="b2b-platform-invoice-pay" class="button button--quiet" type="button">Pay platform invoice</button>'}<p id="b2b-platform-invoice-status" class="form-status" role="status"></p>`
+    : "No platform invoice is currently due. Your next invoice is generated on the first day of the month.";
+  const invoicePaymentButton = document.querySelector("#b2b-platform-invoice-pay");
+  invoicePaymentButton?.addEventListener("click", () => {
+    const invoiceStatus = document.querySelector("#b2b-platform-invoice-status");
+    if (typeof window.Razorpay !== "function") {
+      invoiceStatus.textContent = "Secure checkout could not be loaded. Check your connection and retry.";
+      return;
+    }
+    invoicePaymentButton.disabled = true;
+    const checkout = new window.Razorpay({
+      key: context.payment_key_id, amount: pending.amount_minor, currency: pending.currency,
+      name: "Wearo.ai", description: "Postpaid platform invoice", order_id: pending.provider_order_id,
+      handler: async (payment) => {
+        invoiceStatus.textContent = "Verifying payment…";
+        try {
+          await businessApi(`/business/tenants/${tenantId}/verify-payment`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payment) });
+          invoiceStatus.textContent = "Platform invoice paid.";
+          await Promise.all([setupB2BCheckout(), loadPaymentReconciliation()]);
+        } catch (error) { invoiceStatus.textContent = `Payment verification failed: ${error.message}`; }
+        finally { invoicePaymentButton.disabled = false; }
+      },
+      modal: { ondismiss: () => { invoiceStatus.textContent = "Checkout cancelled. No payment was recorded."; invoicePaymentButton.disabled = false; } },
+      theme: { color: "#5b244f", backdrop_color: "#f4edf6" },
+    });
+    checkout.on("payment.failed", (response) => { invoiceStatus.textContent = response.error?.description || "Payment failed. Please retry."; invoicePaymentButton.disabled = false; });
+    checkout.open();
+  });
+  if (!context.try_on_available) {
+    total.textContent = "Try-on pricing is not available";
+    breakdown.textContent = "Ask your platform administrator to publish a prepaid try-on price.";
+    form.querySelector("button").disabled = true;
+    return;
+  }
+  tryOns.addEventListener("input", renderQuote);
+  renderQuote();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button[type='submit']");
+    button.disabled = true;
+    status.textContent = "Creating secure checkout…";
+    try {
+      const order = await businessApi(`/business/tenants/${tenantId}/tryon-credit-orders`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ try_on_count: Number(tryOns.value), idempotency_key: crypto.randomUUID() }),
+      });
+      if (typeof window.Razorpay !== "function") throw new Error("Secure checkout could not be loaded. Check your connection and retry.");
+      const checkout = new window.Razorpay({
+        key: order.key_id, amount: order.amount_minor, currency: order.currency, name: "Wearo.ai",
+        description: `${tryOns.value} prepaid try-ons`, order_id: order.provider_order_id,
+        handler: async (payment) => {
+          status.textContent = "Verifying payment…";
+          try {
+            await businessApi(`/business/tenants/${tenantId}/verify-payment`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payment) });
+            status.textContent = "Payment verified. Your prepaid try-on credits are ready.";
+            await Promise.all([setupB2BCheckout(), loadPaymentReconciliation()]);
+          } catch (error) { status.textContent = `Payment verification failed: ${error.message}`; }
+          finally { button.disabled = false; }
+        },
+        modal: { ondismiss: () => { status.textContent = "Checkout cancelled. No payment was recorded."; button.disabled = false; } },
+        theme: { color: "#5b244f", backdrop_color: "#f4edf6" },
+      });
+      checkout.on("payment.failed", (response) => { status.textContent = response.error?.description || "Payment failed. Please retry."; button.disabled = false; });
+      checkout.open();
+    } catch (error) { status.textContent = error.message; button.disabled = false; }
+  });
+}
+
+async function loadBusinessPlans() {
+  const target = document.querySelector("#business-plan-list");
+  const tenantId = localStorage.getItem("wearo_business_tenant_id");
+  if (!target) return;
+  if (!tenantId) { target.textContent = "Sign in to view published B2B plans."; return; }
+  try {
+    const result = await businessApi(`/business/tenants/${tenantId}/plans`);
+    target.replaceChildren();
+    if (!result.items.length) {
+      target.textContent = "No B2B plans have been published for your business type yet.";
+      return;
+    }
+    for (const item of result.items) {
+      const plan = document.createElement("article");
+      plan.className = "business-plan";
+      const heading = document.createElement("div");
+      const name = document.createElement("h3");
+      name.textContent = item.plan_code.replaceAll("_", " ");
+      const fee = new Intl.NumberFormat("en-IN", { style: "currency", currency: item.currency }).format(Number(item.monthly_fee_minor) / 100);
+      heading.append(name);
+      const details = document.createElement("dl");
+      for (const [label, value] of [
+        ["Platform fee", fee],
+        ["Free trial try-ons", Number(item.free_trial_try_ons ?? Math.floor(Number(item.free_trial_tokens) / Math.max(Number(item.try_on_token_cost), 1))).toLocaleString("en-IN")],
+        ["Trial duration", `${item.trial_duration_days} days`],
+        ["Payment grace period", `${item.payment_grace_days} days`],
+        ["GST", `${(Number(item.gst_basis_points) / 100).toFixed(2)}%`],
+      ]) {
+        const row = document.createElement("div");
+        const term = document.createElement("dt");
+        const detail = document.createElement("dd");
+        term.textContent = label; detail.textContent = value;
+        row.append(term, detail); details.append(row);
+      }
+      plan.append(heading, details);
+      target.append(plan);
+    }
+  } catch (error) { target.textContent = error.message; }
 }
 
 async function loadTryOnStatus() {
@@ -1057,6 +1158,7 @@ async function loadTryOnStatus() {
 async function updateTryOnStatus(status) {
   const tenantId = localStorage.getItem("wearo_business_tenant_id");
   const message = document.querySelector("#try-on-control-status");
+  if (!message) return false;
   message.textContent = "Updating try-on availability…";
   try {
     await businessApi(`/business/tenants/${tenantId}/try-on-status`, {
@@ -1070,22 +1172,51 @@ async function updateTryOnStatus(status) {
   } catch (error) { message.textContent = error.message; return false; }
 }
 
-async function loadActionRates() {
-  const target = document.querySelector("#action-rate-list");
-  if (!target) return;
-  try {
-    const schedule = await businessApi("/platform/pricing");
-    target.replaceChildren();
-    for (const rate of schedule.rates) {
-      const row = document.createElement("div");
-      const description = document.createElement("span");
-      description.textContent = rate.description;
-      const cost = document.createElement("strong");
-      cost.textContent = rate.status === "PUBLISHED" ? `${rate.token_cost} tokens` : "Not published";
-      row.append(description, cost);
-      target.append(row);
-    }
-  } catch (error) { target.textContent = error.message; }
+function setupTryOnAvailability() {
+  loadTryOnStatus().catch((error) => {
+    const status = document.querySelector("#try-on-control-status");
+    if (status) status.textContent = error.message;
+  });
+  const subscriptionDialog = document.querySelector("#business-subscription-dialog");
+  const dialogTitle = document.querySelector("#business-subscription-dialog-title");
+  const dialogCopy = document.querySelector("#business-subscription-dialog-copy");
+  const keepSubscription = document.querySelector("#keep-business-subscription");
+  const confirmSubscriptionAction = document.querySelector("#confirm-business-subscription-action");
+  if (!subscriptionDialog || !dialogTitle || !dialogCopy || !keepSubscription || !confirmSubscriptionAction) return;
+  let pendingTryOnStatus = null;
+  const closeSubscriptionDialog = () => {
+    pendingTryOnStatus = null;
+    subscriptionDialog.close();
+  };
+  document.querySelector("#close-business-subscription-dialog")?.addEventListener("click", closeSubscriptionDialog);
+  keepSubscription.addEventListener("click", closeSubscriptionDialog);
+  subscriptionDialog.addEventListener("cancel", () => { pendingTryOnStatus = null; });
+  document.querySelector("#pause-try-ons")?.addEventListener("click", () => {
+    pendingTryOnStatus = "PAUSED";
+    dialogTitle.textContent = "Pause try-ons?";
+    dialogCopy.textContent = "New try-ons will be temporarily disabled for your business and its users. Existing data will remain available for viewing.";
+    keepSubscription.textContent = "Keep Try-ons Active";
+    confirmSubscriptionAction.textContent = "Pause Try-ons";
+    confirmSubscriptionAction.className = "button button--quiet";
+    subscriptionDialog.showModal();
+  });
+  document.querySelector("#resume-try-ons")?.addEventListener("click", () => updateTryOnStatus("ACTIVE"));
+  document.querySelector("#cancel-subscription")?.addEventListener("click", () => {
+    pendingTryOnStatus = "CANCELLED";
+    dialogTitle.textContent = "Cancel subscription?";
+    dialogCopy.textContent = "New try-ons will be disabled for your business and its users. Existing data will remain available for viewing.";
+    keepSubscription.textContent = "Keep Subscription";
+    confirmSubscriptionAction.textContent = "Cancel Subscription";
+    confirmSubscriptionAction.className = "button button--danger";
+    subscriptionDialog.showModal();
+  });
+  confirmSubscriptionAction.addEventListener("click", async () => {
+    if (!pendingTryOnStatus) return;
+    confirmSubscriptionAction.disabled = true;
+    const changed = await updateTryOnStatus(pendingTryOnStatus);
+    confirmSubscriptionAction.disabled = false;
+    if (changed) closeSubscriptionDialog();
+  });
 }
 
 async function loadRetailTryOnRate() {
@@ -1156,6 +1287,54 @@ async function loadTokenTransactions() {
   } catch (error) { target.textContent = error.message; }
 }
 
+function businessMonthValue(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function businessMoney(minor) {
+  return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(minor || 0) / 100);
+}
+
+function businessPaymentStatus(state, dueAt) {
+  if (state === "CONFIRMED") return "Paid";
+  if (state === "REFUNDED") return "Refunded";
+  if (state === "FAILED") return "Failed";
+  if (dueAt && new Date(dueAt) < new Date()) return "Overdue";
+  return "Pending";
+}
+
+async function loadBusinessBillingHistory() {
+  const form = document.querySelector("#business-billing-history-filter");
+  const highlights = document.querySelector("#business-billing-highlights");
+  const platformBills = document.querySelector("#business-platform-billing-history");
+  const tryonPurchases = document.querySelector("#business-tryon-purchase-history");
+  const tenantId = localStorage.getItem("wearo_business_tenant_id");
+  if (!form || !highlights || !platformBills || !tryonPurchases || !tenantId) return;
+  const month = form.elements.billingMonth.value;
+  if (!month) return;
+  highlights.textContent = "Loading billing highlights…";
+  try {
+    const history = await businessApi(`/business/tenants/${tenantId}/billing-history?billing_month=${month}-01`);
+    const summary = history.summary;
+    highlights.innerHTML = [
+      ["Outstanding platform bills", businessMoney(summary.outstanding_platform_minor), Number(summary.outstanding_platform_count) ? `${summary.outstanding_platform_count} open · ${summary.overdue_platform_count} overdue` : "No payment currently due", Number(summary.outstanding_platform_count) ? "is-attention" : ""],
+      ["Bill through today", history.is_current_month ? businessMoney(summary.current_prorated_minor) : "—", history.is_current_month && history.projected_through ? `Prorated through ${new Date(history.projected_through).toLocaleDateString()}` : "Select the current month", "is-projected"],
+      ["Platform bills issued", businessMoney(summary.platform_billings_minor), "For the selected month", ""],
+      ["Prepaid try-on purchases", businessMoney(summary.tryon_purchases_minor), "For the selected month", ""],
+    ].map(([label, amount, detail, cardClass]) => `<article class="${cardClass}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(amount)}</strong><small>${escapeHtml(detail)}</small></article>`).join("");
+    platformBills.innerHTML = history.platform_billings.length
+      ? history.platform_billings.map((item) => `<div><span><strong>${escapeHtml(item.invoice_number || "Platform invoice")}</strong><small>${escapeHtml(new Date(item.billing_period_start).toLocaleDateString())} – ${escapeHtml(new Date(item.billing_period_end).toLocaleDateString())} · ${escapeHtml(businessPaymentStatus(item.state, item.due_at))}</small></span><strong>${escapeHtml(businessMoney(item.amount_minor))}</strong></div>`).join("")
+      : "<p>No platform bills were issued for this month.</p>";
+    tryonPurchases.innerHTML = history.tryon_purchases.length
+      ? history.tryon_purchases.map((item) => `<div><span><strong>${escapeHtml(Number(item.try_on_count || item.ordered_tokens || 0).toLocaleString("en-IN"))} try-ons</strong><small>${escapeHtml(new Date(item.created_at).toLocaleDateString())} · ${escapeHtml(businessPaymentStatus(item.state))}${item.receipt_number ? ` · ${escapeHtml(item.receipt_number)}` : ""}</small></span><strong>${escapeHtml(businessMoney(item.amount_minor))}</strong></div>`).join("")
+      : "<p>No prepaid try-on purchases were created in this month.</p>";
+  } catch (error) {
+    highlights.textContent = error.message;
+    platformBills.textContent = "Billing history could not be loaded.";
+    tryonPurchases.textContent = "Billing history could not be loaded.";
+  }
+}
+
 async function loadTopupPacks() {
   const target = document.querySelector("#topup-packs");
   const status = document.querySelector("#topup-status");
@@ -1169,6 +1348,10 @@ async function loadTopupPacks() {
     const current = result.current_estimated_try_ons.map((item) =>
       `${item.offering}: ${item.estimated_try_ons ?? "rate unavailable"}`).join(" · ");
     summary.textContent = `${result.current_token_balance} tokens currently available · ${current || "No eligible offering"}. ${result.explanation}`;
+    if (!result.platform_fee_paid) {
+      target.textContent = "Pay the prepaid platform fee before purchasing Wearo Tokens for business try-ons.";
+      return;
+    }
     if (!result.eligible) {
       target.textContent = "Your operating profile is not currently eligible for prepaid top-ups.";
       return;
@@ -1254,7 +1437,12 @@ async function loadPaymentReconciliation() {
 function settingsView() {
   return `
     <header class="page-heading"><div><p class="eyebrow">Settings</p><h1>Workspace controls</h1><p>Keep product identity, team access, and privacy expectations clear.</p></div></header>
-    <section class="settings-grid"><article class="panel"><h2>Billing and tax profile</h2><form id="business-billing-form"><label>Legal business name<input name="legalName" required /></label><label>Billing email<input name="billingEmail" type="email" required /></label><label>Billing phone <span>(optional)</span><input name="billingPhone" /></label><label class="check"><input name="taxInvoiceRequested" type="checkbox" /> Tax-ready invoices required</label><label>Tax identifier<input name="taxIdentifier" /></label><label>Billing address<input name="line1" /></label><label>City<input name="city" /></label><label>Postal code<input name="postalCode" /></label><label>Reason for change<input name="reason" required maxlength="500" /></label><button class="button button--primary" type="submit">Save for future invoices</button><p id="billing-profile-status" class="form-status" role="status" aria-live="polite"></p></form></article><article class="panel"><h2>Operating profile</h2><p id="operating-profile-summary">Loading profile-specific workspace details…</p><form id="operating-profile-form"><label>Profile type<select name="operatingProfile" required><option value="BOUTIQUE">Boutique</option><option value="CLOTHING_RETAILER">Clothing retailer</option><option value="JEWELLERY_RETAILER">Jewellery retailer</option><option value="ENTERPRISE_CHAIN">Enterprise chain</option><option value="OTHER">Other</option></select></label><label>Reason for change<input name="reason" required maxlength="500" /></label><button class="button button--primary" type="submit">Save operating profile</button><p id="operating-profile-status" class="form-status" role="status" aria-live="polite"></p></form></article><article class="panel"><h2>Owner sign-in contacts</h2><p>Loading secure owner contact controls…</p></article><article class="panel"><h2>Sensitive action audit</h2><p>Owner-only history of billing, access, and wallet changes.</p><div id="sensitive-audit-list" class="settings-list" aria-live="polite">Loading audit history…</div></article><article class="panel"><h2>Customer experience</h2><dl class="settings-list"><div><dt>Jewellery generation</dt><dd><span class="status-chip">Disabled</span></dd></div><div><dt>Image retention</dt><dd>30 days</dd></div><div><dt>Profile deletion</dt><dd>Within 24 hours</dd></div><div><dt>Model training</dt><dd>Not authorised</dd></div></dl></article></section>`;
+    <section class="settings-grid"><article class="panel"><h2>Billing and tax profile</h2><form id="business-billing-form"><label>Legal business name<input name="legalName" required /></label><label>Billing email<input name="billingEmail" type="email" required /></label><label>Billing phone <span>(optional)</span><input name="billingPhone" /></label><label class="check"><input name="taxInvoiceRequested" type="checkbox" /> Tax-ready invoices required</label><label>Tax identifier<input name="taxIdentifier" /></label><label>Billing address<input name="line1" /></label><label>City<input name="city" /></label><label>Postal code<input name="postalCode" /></label><label>Reason for change<input name="reason" required maxlength="500" /></label><button class="button button--primary" type="submit">Save for future invoices</button><p id="billing-profile-status" class="form-status" role="status" aria-live="polite"></p></form></article><article class="panel"><h2>Operating profile</h2><p id="operating-profile-summary">Loading profile-specific workspace details…</p><form id="operating-profile-form"><label>Profile type<select name="operatingProfile" required><option value="BOUTIQUE">Boutique</option><option value="CLOTHING_RETAILER">Clothing retailer</option><option value="JEWELLERY_RETAILER">Jewellery retailer</option><option value="ENTERPRISE_CHAIN">Enterprise chain</option><option value="OTHER">Other</option></select></label><label>Reason for change<input name="reason" required maxlength="500" /></label><button class="button button--primary" type="submit">Save operating profile</button><p id="operating-profile-status" class="form-status" role="status" aria-live="polite"></p></form></article><article class="panel"><h2>Owner sign-in contacts</h2><p>Loading secure owner contact controls…</p></article><article class="panel"><h2>Sensitive action audit</h2><p>Owner-only history of billing, access, and wallet changes.</p><div id="sensitive-audit-list" class="settings-list" aria-live="polite">Loading audit history…</div></article><article class="panel"><h2>Customer experience</h2><dl class="settings-list"><div><dt>Jewellery generation</dt><dd><span class="status-chip">Disabled</span></dd></div><div><dt>Image retention</dt><dd>30 days</dd></div><div><dt>Profile deletion</dt><dd>Within 24 hours</dd></div><div><dt>Model training</dt><dd>Not authorised</dd></div></dl></article>${tryOnAvailabilityPanel()}</section>`;
+}
+
+function tryOnAvailabilityPanel() {
+  return `<article class="panel billing-note" aria-labelledby="try-on-control-heading"><div><h2 id="try-on-control-heading">Try-on availability</h2><p id="try-on-control-copy">Loading current availability…</p><p id="try-on-control-status" class="form-status" role="status" aria-live="polite"></p></div><div class="form-actions"><span id="try-on-status" class="status-chip">Loading</span><button id="pause-try-ons" class="button button--quiet" type="button">Pause Try-ons</button><button id="resume-try-ons" class="button button--primary" type="button" hidden>Resume Try-ons</button><button id="cancel-subscription" class="button button--danger" type="button">Cancel Subscription</button></div></article>
+    <dialog id="business-subscription-dialog" class="cancellation-dialog" aria-labelledby="business-subscription-dialog-title" aria-describedby="business-subscription-dialog-description"><div class="cancellation-dialog__panel"><header><div><p class="eyebrow">Workspace controls</p><h2 id="business-subscription-dialog-title"></h2></div><button id="close-business-subscription-dialog" class="camera-dialog__close" type="button" aria-label="Close confirmation">×</button></header><div id="business-subscription-dialog-description" class="cancellation-dialog__details"><p id="business-subscription-dialog-copy"></p><p>No business, user, profile, or try-on data will be deleted.</p></div><div class="cancellation-dialog__actions"><button id="keep-business-subscription" class="button button--quiet" type="button">Keep Subscription</button><button id="confirm-business-subscription-action" class="button button--danger" type="button">Cancel Subscription</button></div></div></dialog>`;
 }
 
 async function loadOperatingProfile() {
@@ -1940,65 +2128,22 @@ function attachBusinessInteractions(section) {
     setupAudienceStoreFilter();
   }
   if (section === "billing") {
-    loadBusinessUsage();
-    loadTryOnStatus().catch((error) => {
-      document.querySelector("#try-on-control-status").textContent = error.message;
-    });
-    loadActionRates();
-    loadRetailTryOnRate();
+    setupB2BCheckout();
     loadRecreditPolicy();
-    loadTokenTransactions();
-    loadTopupPacks();
     loadPaymentReconciliation();
+  }
+  if (section === "history") {
+    loadTokenTransactions();
+    const billingHistoryForm = document.querySelector("#business-billing-history-filter");
+    billingHistoryForm.elements.billingMonth.value = businessMonthValue();
+    loadBusinessBillingHistory();
+    billingHistoryForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadBusinessBillingHistory();
+    });
     document.querySelector("#transaction-filters")?.addEventListener("submit", (event) => {
       event.preventDefault();
       loadTokenTransactions();
-    });
-    document.querySelectorAll(".plan-select").forEach((button) => {
-      button.addEventListener("click", () => {
-        localStorage.setItem("wearo_business_plan", button.dataset.plan);
-        document.querySelector("#billing-status").textContent =
-          `${button.dataset.plan} selected. Checkout is not connected, so no charge was made.`;
-      });
-    });
-    const subscriptionDialog = document.querySelector("#business-subscription-dialog");
-    const dialogTitle = document.querySelector("#business-subscription-dialog-title");
-    const dialogCopy = document.querySelector("#business-subscription-dialog-copy");
-    const keepSubscription = document.querySelector("#keep-business-subscription");
-    const confirmSubscriptionAction = document.querySelector("#confirm-business-subscription-action");
-    let pendingTryOnStatus = null;
-    const closeSubscriptionDialog = () => {
-      pendingTryOnStatus = null;
-      subscriptionDialog.close();
-    };
-    document.querySelector("#close-business-subscription-dialog")?.addEventListener("click", closeSubscriptionDialog);
-    keepSubscription?.addEventListener("click", closeSubscriptionDialog);
-    subscriptionDialog?.addEventListener("cancel", () => { pendingTryOnStatus = null; });
-    document.querySelector("#pause-try-ons")?.addEventListener("click", () => {
-      pendingTryOnStatus = "PAUSED";
-      dialogTitle.textContent = "Pause try-ons?";
-      dialogCopy.textContent = "New try-ons will be temporarily disabled for your business and its users. Existing data will remain available for viewing.";
-      keepSubscription.textContent = "Keep Try-ons Active";
-      confirmSubscriptionAction.textContent = "Pause Try-ons";
-      confirmSubscriptionAction.className = "button button--quiet";
-      subscriptionDialog.showModal();
-    });
-    document.querySelector("#resume-try-ons")?.addEventListener("click", () => updateTryOnStatus("ACTIVE"));
-    document.querySelector("#cancel-subscription")?.addEventListener("click", () => {
-      pendingTryOnStatus = "CANCELLED";
-      dialogTitle.textContent = "Cancel subscription?";
-      dialogCopy.textContent = "New try-ons will be disabled for your business and its users. Existing data will remain available for viewing.";
-      keepSubscription.textContent = "Keep Subscription";
-      confirmSubscriptionAction.textContent = "Cancel Subscription";
-      confirmSubscriptionAction.className = "button button--danger";
-      subscriptionDialog.showModal();
-    });
-    confirmSubscriptionAction?.addEventListener("click", async () => {
-      if (!pendingTryOnStatus) return;
-      confirmSubscriptionAction.disabled = true;
-      const changed = await updateTryOnStatus(pendingTryOnStatus);
-      confirmSubscriptionAction.disabled = false;
-      if (changed) closeSubscriptionDialog();
     });
   }
   if (section === "agents") setupAgentManagement();
@@ -2038,6 +2183,7 @@ function attachBusinessInteractions(section) {
   if (section === "smart-ads") setupSmartAds();
   if (section === "settings") {
     setupBusinessAdminPanels();
+    setupTryOnAvailability();
     loadBillingProfile();
     loadOwnerContacts();
     loadCustomerExperienceSettings();
@@ -2220,6 +2366,7 @@ export function renderBusinessApp(root, pathname) {
     stores: storesView,
     agents: agentsView,
     billing: billingView,
+    history: historyView,
     settings: settingsView,
   };
   root.innerHTML = businessFrame(section, views[section]());

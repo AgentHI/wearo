@@ -124,6 +124,7 @@ class FakeAdminPricing:
 
     def publish_settings(self, values: dict[str, object], reason: str) -> dict[str, object]:
         assert values and reason
+        assert "free_trial_tokens" not in values
         return {"pricing_id": uuid4()}
 
     def publish_package(self, values: dict[str, object], reason: str) -> dict[str, object]:
@@ -456,11 +457,17 @@ def test_platform_pricing_settings_are_admin_only_and_versioned() -> None:
             "plan_code": "GROWTH",
             "business_type": "BOUTIQUE",
             "monthly_fee_minor": 100000,
-            "try_on_token_cost": 20,
-            "free_trial_tokens": 100,
+            "try_on_price_minor": 5000,
             "trial_duration_days": 14,
             "payment_grace_days": 7,
             "gst_basis_points": 1800,
             "reason": "Publish India MVP pricing",
         }
         assert client.post("/api/v1/admin/pricing/settings", json=body).status_code == 201
+        assert (
+            client.post(
+                "/api/v1/admin/pricing/settings",
+                json={**body, "free_trial_tokens": 100},
+            ).status_code
+            == 422
+        )

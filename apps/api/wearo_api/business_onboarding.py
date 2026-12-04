@@ -4,7 +4,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
@@ -263,33 +263,56 @@ class PostgresBusinessOnboarding:
                         "billing_address": json.dumps(invoice.billing_address or {}),
                     },
                 )
-                trial_started = datetime.now(UTC)
-                trial_ends = trial_started + timedelta(days=14)
+                started_at = datetime.now(UTC)
+                next_billing_at = datetime(
+                    started_at.year + (started_at.month == 12),
+                    1 if started_at.month == 12 else started_at.month + 1,
+                    1,
+                    tzinfo=UTC,
+                )
+                price = (
+                    connection.execute(
+                        text(
+                            """SELECT plan_code, free_trial_tokens
+                           FROM platform_pricing_settings
+                           WHERE business_type=:business_type AND effective_from <= :now
+                             AND (effective_until IS NULL OR effective_until > :now)
+                           ORDER BY effective_from DESC LIMIT 1"""
+                        ),
+                        {"business_type": operating_profile, "now": started_at},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                plan_code = str(price["plan_code"]) if price else "B2B"
+                onboarding_bonus_tokens = int(price["free_trial_tokens"]) if price else 0
                 connection.execute(
                     text(
                         """INSERT INTO business_subscriptions
                         (tenant_id, account_id, plan_code, state, started_at,
                          next_billing_at, trial_ends_at)
-                        VALUES (:tenant, :account, 'TRIAL', 'TRIAL', :started, :ends, :ends)"""
+                        VALUES (:tenant, :account, :plan, 'ACTIVE', :started, :next_billing,
+                                NULL)"""
                     ),
                     {
                         "tenant": tenant_id,
                         "account": account_id,
-                        "started": trial_started,
-                        "ends": trial_ends,
+                        "plan": plan_code,
+                        "started": started_at,
+                        "next_billing": next_billing_at,
                     },
                 )
                 connection.execute(
                     text(
                         """INSERT INTO plan_assignments
                         (account_id, tenant_id, plan_code, effective_from, effective_until)
-                        VALUES (:account, :tenant, 'TRIAL', :started, :ends)"""
+                        VALUES (:account, :tenant, :plan, :started, NULL)"""
                     ),
                     {
                         "account": account_id,
                         "tenant": tenant_id,
-                        "started": trial_started,
-                        "ends": trial_ends,
+                        "plan": plan_code,
+                        "started": started_at,
                     },
                 )
                 connection.execute(
@@ -307,29 +330,30 @@ class PostgresBusinessOnboarding:
                 connection.execute(
                     text(
                         """INSERT INTO wallet_buckets
-                        (bucket_id, account_id, wallet_id, bucket_type, expires_at)
-                        VALUES (:bucket, :account, :wallet, 'PROMO',
-                                '2027-01-31 23:59:59+00')"""
+                        (bucket_id, account_id, wallet_id, bucket_type)
+                        VALUES (:bucket, :account, :wallet, 'PROMO')"""
                     ),
                     {"bucket": promo_bucket_id, "account": account_id, "wallet": wallet_id},
                 )
-                connection.execute(
-                    text(
-                        """INSERT INTO ledger_entries
-                        (entry_id, account_id, tenant_id, wallet_id, bucket_id, entry_type,
-                         amount, operation_key, performed_by_principal_id)
-                        VALUES (:entry, :account, :tenant, :wallet, :bucket, 'CREDIT',
-                                1000, 'pilot-business-starter-2026-10', :principal)"""
-                    ),
-                    {
-                        "entry": uuid4(),
-                        "account": account_id,
-                        "tenant": tenant_id,
-                        "wallet": wallet_id,
-                        "bucket": promo_bucket_id,
-                        "principal": principal_id,
-                    },
-                )
+                if onboarding_bonus_tokens:
+                    connection.execute(
+                        text(
+                            """INSERT INTO ledger_entries
+                            (entry_id, account_id, tenant_id, wallet_id, bucket_id, entry_type,
+                             amount, operation_key, performed_by_principal_id)
+                            VALUES (:entry, :account, :tenant, :wallet, :bucket, 'CREDIT',
+                                    :amount, 'business-onboarding-bonus', :principal)"""
+                        ),
+                        {
+                            "entry": uuid4(),
+                            "account": account_id,
+                            "tenant": tenant_id,
+                            "wallet": wallet_id,
+                            "bucket": promo_bucket_id,
+                            "amount": onboarding_bonus_tokens,
+                            "principal": principal_id,
+                        },
+                    )
                 connection.execute(
                     text(
                         """INSERT INTO offering_entitlements

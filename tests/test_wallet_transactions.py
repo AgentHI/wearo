@@ -4,6 +4,7 @@ from uuid import UUID
 import pytest
 
 from apps.api.wearo_api.wallet_transactions import (
+    HISTORY_QUERY,
     WalletTransactionError,
     transaction_category,
     transactions_csv,
@@ -46,3 +47,10 @@ def test_csv_is_downloadable_and_reconciliation_friendly() -> None:
     )
     assert "transaction_id,occurred_at,category,amount,balance" in result
     assert "REFUND,5,25" in result
+
+
+def test_history_query_types_nullable_date_filters_for_postgres() -> None:
+    query = str(HISTORY_QUERY)
+
+    assert "CAST(:from_time AS TIMESTAMPTZ) IS NULL" in query
+    assert "CAST(:to_time AS TIMESTAMPTZ) IS NULL" in query

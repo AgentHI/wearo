@@ -72,6 +72,7 @@ class PostgresBusinessStores:
         code: str,
         admin_email: str,
         admin_mobile: str,
+        status: str = "ACTIVE",
     ) -> dict[str, object]:
         clean_name, clean_code = validate_store(name, code)
         email = normalize_email(admin_email)
@@ -88,12 +89,35 @@ class PostgresBusinessStores:
                 account_id = self._owner(connection, principal_id, tenant_id)
                 existing = None
                 if store_id:
-                    existing = connection.execute(
-                        text("""SELECT admin_principal_id FROM business_stores
+                    existing = (
+                        connection.execute(
+                            text("""SELECT admin_principal_id, status FROM business_stores
                         WHERE store_id=:store AND tenant_id=:tenant AND account_id=:account"""),
-                        {"store": store_id, "tenant": tenant_id, "account": account_id},
+                            {"store": store_id, "tenant": tenant_id, "account": account_id},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                if status not in {"ACTIVE", "DISABLED"}:
+                    raise BusinessStoreError("INVALID_STORE_STATUS", "Choose a valid store status.")
+                becoming_active = status == "ACTIVE" and (
+                    existing is None or existing["status"] != "ACTIVE"
+                )
+                if becoming_active:
+                    subscription = connection.execute(
+                        text(
+                            """SELECT state
+                            FROM business_subscriptions
+                            WHERE tenant_id=:tenant AND account_id=:account"""
+                        ),
+                        {"tenant": tenant_id, "account": account_id},
                     ).scalar_one_or_none()
-                admin_id = existing or uuid4()
+                    if subscription not in {"ACTIVE", "TRIAL"}:
+                        raise BusinessStoreError(
+                            "PLATFORM_BILLING_OVERDUE",
+                            "Resolve the overdue platform invoice before activating a store.",
+                        )
+                admin_id = existing["admin_principal_id"] if existing else uuid4()
                 if existing is None:
                     connection.execute(
                         text("""INSERT INTO principals
@@ -128,7 +152,8 @@ class PostgresBusinessStores:
                     row = (
                         connection.execute(
                             text("""UPDATE business_stores SET
-                        name=:name, code=:code, admin_principal_id=:admin, updated_at=:now
+                        name=:name, code=:code, status=:status, admin_principal_id=:admin,
+                        updated_at=:now
                         WHERE store_id=:store AND tenant_id=:tenant AND account_id=:account
                         RETURNING store_id, name, code, status, admin_principal_id,
                                   created_at, updated_at"""),
@@ -136,6 +161,7 @@ class PostgresBusinessStores:
                                 "name": clean_name,
                                 "code": clean_code,
                                 "admin": admin_id,
+                                "status": status,
                                 "now": now,
                                 "store": identifier,
                                 "tenant": tenant_id,
@@ -149,8 +175,8 @@ class PostgresBusinessStores:
                     row = (
                         connection.execute(
                             text("""INSERT INTO business_stores
-                        (store_id, tenant_id, account_id, admin_principal_id, name, code)
-                        VALUES (:store, :tenant, :account, :admin, :name, :code)
+                        (store_id, tenant_id, account_id, admin_principal_id, name, code, status)
+                        VALUES (:store, :tenant, :account, :admin, :name, :code, :status)
                         RETURNING store_id, name, code, status, admin_principal_id,
                                   created_at, updated_at"""),
                             {
@@ -160,6 +186,7 @@ class PostgresBusinessStores:
                                 "admin": admin_id,
                                 "name": clean_name,
                                 "code": clean_code,
+                                "status": status,
                             },
                         )
                         .mappings()
@@ -167,6 +194,56 @@ class PostgresBusinessStores:
                     )
                 if row is None:
                     raise BusinessStoreError("STORE_UNAVAILABLE", "Resource unavailable.")
+                if status == "DISABLED" and existing and existing["status"] == "ACTIVE":
+                    connection.execute(
+                        text(
+                            """UPDATE business_store_fee_periods SET active_until=:now
+                               WHERE store_id=:store AND active_until IS NULL"""
+                        ),
+                        {"now": now, "store": identifier},
+                    )
+                if becoming_active:
+                    price = (
+                        connection.execute(
+                            text(
+                                """SELECT pricing.monthly_fee_minor, pricing.gst_basis_points
+                               FROM business_profiles profile
+                               JOIN LATERAL (
+                                 SELECT monthly_fee_minor, gst_basis_points
+                                 FROM platform_pricing_settings
+                                 WHERE business_type=profile.operating_profile
+                                   AND effective_until IS NULL
+                                 ORDER BY effective_from DESC LIMIT 1
+                               ) pricing ON true
+                               WHERE profile.tenant_id=:tenant AND profile.account_id=:account"""
+                            ),
+                            {"tenant": tenant_id, "account": account_id},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                    if price is None:
+                        raise BusinessStoreError(
+                            "PLATFORM_FEE_UNAVAILABLE",
+                            "A platform-fee plan must be published before activating a store.",
+                        )
+                    connection.execute(
+                        text(
+                            """INSERT INTO business_store_fee_periods
+                               (store_fee_period_id, store_id, tenant_id, account_id,
+                                monthly_fee_minor, gst_basis_points, active_from)
+                               VALUES (:id, :store, :tenant, :account, :fee, :gst, :now)"""
+                        ),
+                        {
+                            "id": uuid4(),
+                            "store": identifier,
+                            "tenant": tenant_id,
+                            "account": account_id,
+                            "fee": price["monthly_fee_minor"],
+                            "gst": price["gst_basis_points"],
+                            "now": now,
+                        },
+                    )
                 return {**dict(row), "admin_email": email, "admin_mobile": mobile}
         except IntegrityError as error:
             raise BusinessStoreError(

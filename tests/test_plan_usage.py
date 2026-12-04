@@ -46,6 +46,21 @@ def test_unlimited_preview_plan_has_no_misleading_remaining_count() -> None:
     assert snapshot.balance_after_action is None
 
 
+def test_usage_snapshot_uses_the_current_action_rate_before_any_try_on_completes() -> None:
+    snapshot = usage_snapshot(
+        plan_code="BUSINESS",
+        token_balance=1000,
+        tokens_used=0,
+        preview_limit=None,
+        previews_used=0,
+        action_code="TRY_ON",
+        action_cost=20,
+    )
+
+    assert snapshot.average_tokens_per_preview is None
+    assert snapshot.estimated_previews == 50
+
+
 def test_usage_snapshot_carries_lifetime_user_category_totals() -> None:
     categories = UserCategoryCounts(unknown=2, basic=3, premium=4, luxury=1, ultra_luxury=1)
     snapshot = usage_snapshot(

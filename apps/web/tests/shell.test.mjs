@@ -151,7 +151,7 @@ test("business and consumer route families are separated", () => {
   assert.match(main, /pathname\.startsWith\("\/business"\)/);
   assert.match(main, /renderBusinessApp/);
   assert.match(main, /renderConsumerApp/);
-  for (const route of ["dashboard", "experience", "customers", "billing", "settings"]) {
+  for (const route of ["dashboard", "experience", "customers", "billing", "history", "settings"]) {
     assert.match(business, new RegExp(route));
   }
   for (const route of ["/app/sign-in", "/app/try-on", "/app/history", "/app/profile"]) {
@@ -271,7 +271,7 @@ test("platform admin login is isolated and protects dashboard routes", () => {
   assert.match(admin, /data-customer-link/);
   for (const label of ["Subscription lifecycle", "Start date", "Next billing date", "Assign or change plan", "Extend trial", "Customer pause", "Reactivate", "Admin pause"]) assert.match(admin, new RegExp(label, "i"));
   assert.match(admin, /admin\/subscriptions/);
-  for (const label of ["Monthly fee", "Tokens per try-on", "Free trial tokens", "Trial duration", "Payment grace period", "GST", "Bulk discount", "Business type"]) assert.match(admin, new RegExp(label, "i"));
+  for (const label of ["Monthly platform fee per active store", "Price per try-on", "One-time onboarding bonus", "Payment grace period", "GST", "Business type"]) assert.match(admin, new RegExp(label, "i"));
   assert.match(admin, /admin\/pricing/);
   assert.match(admin, /Existing transactions were not changed/);
 });
@@ -291,8 +291,7 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   for (const text of [
     "Create your business workspace",
     "Plans & billing",
-    "no charge was made",
-    "Payment method",
+    "Postpaid platform fees. Prepaid try-ons.",
   ]) {
     assert.match(business, new RegExp(text, "i"));
   }
@@ -301,6 +300,7 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   assert.match(business, /Total try-ons/);
   assert.match(business, /Try-ons consumed/);
   assert.match(business, /Average cost per try-on/);
+  assert.match(business, /Available after your first completed try-on/);
   assert.match(business, /Try-ons remaining/);
   assert.match(business, /Average try-ons/);
   assert.match(business, /Unique users/);
@@ -378,16 +378,22 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   assert.match(business, /SMS sent/);
   assert.match(business, /Verify and update/);
   assert.match(business, /aria-current="page"/);
-  assert.match(business, /\/usage\?action_code=TRY_ON/);
-  assert.match(business, /previews used/);
-  assert.match(business, /After one try-on/);
-  assert.match(business, /Wearo Tokens price product actions/);
-  assert.match(business, /\/platform\/pricing/);
+  assert.match(business, /Platform billing/);
+  assert.match(business, /Try-ons to add/);
+  assert.match(business, /GST-exclusive quote/);
+  assert.match(business, /\/business\/tenants\/\$\{tenantId\}\/platform-fee/);
+  assert.match(business, /\/business\/tenants\/\$\{tenantId\}\/tryon-credit-orders/);
+  assert.doesNotMatch(business, /Wearo Tokens price product actions/);
+  assert.doesNotMatch(business, /\/platform\/pricing/);
   assert.match(business, /\/platform\/recredit-policy/);
   assert.match(business, /Token transaction history/);
+  assert.match(business, /Platform bills &amp; prepaid try-ons/);
+  assert.match(business, /Outstanding platform bills/);
+  assert.match(business, /\["history", "History", "◷"\]/);
+  assert.match(business, /function historyView\(\)[\s\S]*Token transaction history/);
   assert.match(business, /token-transactions\.csv/);
-  assert.match(business, /Secure token top-up/);
-  assert.match(business, /topup-orders/);
+  assert.match(business, /Continue to secure payment/);
+  assert.match(business, /tryon-credit-orders/);
   assert.match(business, /Payment reconciliation/);
   assert.match(business, /Sensitive action audit/);
   assert.match(business, /Save operating profile/);
@@ -397,7 +403,7 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   assert.match(business, /method: "PUT"/);
   assert.doesNotMatch(business, /Request profile change/);
   assert.doesNotMatch(business, /pending review/);
-  assert.match(business, /actual token costs vary by action/i);
+  assert.match(business, /Credits carry forward without expiry/);
   assert.match(business, /verified work email or primary mobile/i);
   assert.match(business, /Business agents/);
   assert.match(business, /Agent app URL/);
@@ -426,7 +432,7 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   assert.match(business, /Financial reconciliation/);
   assert.match(business, /Support and billing issues/);
   assert.match(business, /Support data access/);
-  assert.match(business, /Eligible reversals restore Wearo Tokens/);
+  assert.match(business, /Eligible failed or undelivered try-ons are recredited automatically/);
 });
 
 test("consumer PWA preserves profile, consent, item, and live render flow", () => {
@@ -683,10 +689,15 @@ test("B2C checkout and B2B payment information stay backend-priced", () => {
   assert.match(consumer, /You’ve used your 3 free try-ons\. Buy more to keep creating new looks\./);
   assert.match(consumer, /personalTryOnsRemaining === 0/);
   assert.doesNotMatch(consumer, /₹3(?:\.00)?\b/);
-  assert.match(business, /Platform access and try-on usage stay separate/);
-  assert.match(business, /15%/);
-  assert.match(business, /seven-calendar-day grace period/);
-  assert.match(business, /No subscription or checkout yet/);
+  assert.doesNotMatch(business, /Platform access and try-on usage stay separate/);
+  assert.doesNotMatch(business, /Payment sequence/);
+  assert.doesNotMatch(business, /Prepaid platform fee/);
+  assert.doesNotMatch(business, /Wearo Token action rates/);
+  assert.doesNotMatch(business, /plan-card/);
+  assert.match(business, /Postpaid platform fees\. Prepaid try-ons\.[\s\S]*business-policy-grid/);
+  assert.doesNotMatch(business, /function billingView\(\)[\s\S]*?Try-on availability[\s\S]*?async function loadBusinessUsage\(/);
+  assert.match(business, /function settingsView\(\)[\s\S]*?tryOnAvailabilityPanel\(\)/);
+  assert.match(business, /GST-exclusive quote/);
   assert.doesNotMatch(business, /tokens_per_tryon[^\n]*price_minor/);
   assert.match(admin, /Publish retail try-on price/);
   assert.match(admin, /admin\/pricing\/retail-tryon/);
