@@ -160,8 +160,8 @@ locking prevents duplicate claims. Use `--concurrency` to override the environme
 Run these two durable processes alongside the API in every environment that sends customer email:
 
 ```sh
-UV_CACHE_DIR=.uv-cache uv run wearo-notification-worker
-UV_CACHE_DIR=.uv-cache uv run wearo-billing-scheduler
+UV_CACHE_DIR=.uv-cache uv run python -m apps.api.wearo_api.notification_worker_process
+UV_CACHE_DIR=.uv-cache uv run python -m apps.api.wearo_api.billing_scheduler_process
 ```
 
 The notification worker delivers queued emails through SES. The billing scheduler runs the
