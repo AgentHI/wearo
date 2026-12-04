@@ -1441,6 +1441,17 @@ def create_app(
             status = 404 if error.code == "TEMPLATE_NOT_FOUND" else 409
             raise ApiProblem(status, error.code, str(error)) from None
 
+    @app.post("/api/v1/admin/notifications/templates/{template_id}/deactivate")
+    def admin_deactivate_notification_template(
+        template_id: UUID, request: Request
+    ) -> dict[str, object]:
+        require_platform_admin(request)
+        try:
+            return notifications.deactivate_template(template_id)
+        except NotificationError as error:
+            status = 404 if error.code == "TEMPLATE_NOT_FOUND" else 409
+            raise ApiProblem(status, error.code, str(error)) from None
+
     @app.delete("/api/v1/admin/notifications/templates/{template_id}", status_code=204)
     def admin_delete_notification_template(template_id: UUID, request: Request) -> Response:
         require_platform_admin(request)
@@ -1492,6 +1503,13 @@ def create_app(
                 "billing_month": datetime.now(UTC).strftime("%B %Y"),
                 "amount_due": "INR 1,999.00",
                 "due_date": (datetime.now(UTC) + timedelta(days=7)).date().isoformat(),
+                "suspension_date": (datetime.now(UTC) + timedelta(days=14)).date().isoformat(),
+                "payment_amount": "INR 1,499.00",
+                "payment_description": "your 20 try-on credit purchase",
+                "receipt_number": "WRC-TEST-20261204",
+                "entitlement_summary": (
+                    "20 try-on credits have been added to your Wearo balance."
+                ),
             }
             origin = _public_origin(request)
             sample_values.update(

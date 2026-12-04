@@ -192,6 +192,11 @@ const NOTIFICATION_PURPOSES = [
   ["BILLING_PAUSE_DAY_1", "BILLING", "One day after due date"],
   ["BILLING_PAUSE_DAY_3", "BILLING", "Three days after due date"],
   ["BILLING_ACCOUNT_PAUSED_DAY_7", "BILLING", "Account paused after seven days"],
+  ["PAYMENT_CONFIRMED", "BILLING", "Payment confirmed"],
+  ["BILLING_SERVICE_EXPIRING_IN_WEEK", "BILLING", "Service expiring in one week"],
+  ["BILLING_SERVICE_EXPIRING_TODAY", "BILLING", "Service expiring today"],
+  ["BILLING_SUSPENSION_IN_WEEK", "BILLING", "Service suspension in one week"],
+  ["BILLING_SERVICE_SUSPENDED_TODAY", "BILLING", "Service suspended today"],
 ];
 
 function notificationsView() {
@@ -212,7 +217,7 @@ function notificationsView() {
 function notificationSamples() {
   const people = [{ firstName: "Aarav", fullName: "Aarav Sharma", email: "aarav.sharma@example.com" }, { firstName: "Ananya", fullName: "Ananya Iyer", email: "ananya.iyer@example.com" }, { firstName: "Diya", fullName: "Diya Mehta", email: "diya.mehta@example.com" }, { firstName: "Kabir", fullName: "Kabir Rao", email: "kabir.rao@example.com" }, { firstName: "Meera", fullName: "Meera Nair", email: "meera.nair@example.com" }];
   const person = people[Math.floor(Math.random() * people.length)];
-  return { person, values: { name: person.fullName, first_name: person.firstName, full_name: person.fullName, account_email: person.email, email: person.email, features: "Faster virtual try-ons and new reporting tools", report_month: "November 2026", report_summary: "Your business completed 248 try-ons this month.", original_subject: "Help with my account", support_reference: "SUP-2026-1042", support_email: "support@wearo.ai", billing_month: "November 2026", amount_due: "₹4,999.00", due_date: "15 November 2026", customer_login_url: `${window.location.origin}/business/sign-in`, dashboard_url: `${window.location.origin}/business/sign-in`, help_center_url: `${window.location.origin}/business/support`, lady_image_url: `${window.location.origin}/wearo-hero-campaign.webp`, wearo_logo_url: `${window.location.origin}/wearo-brand_white_bg.png?v=20261114-email-2` } };
+  return { person, values: { name: person.fullName, first_name: person.firstName, full_name: person.fullName, account_email: person.email, email: person.email, features: "Faster virtual try-ons and new reporting tools", report_month: "November 2026", report_summary: "Your business completed 248 try-ons this month.", original_subject: "Help with my account", support_reference: "SUP-2026-1042", support_email: "support@wearo.ai", billing_month: "November 2026", amount_due: "₹4,999.00", due_date: "15 November 2026", suspension_date: "22 November 2026", payment_amount: "₹1,499.00", payment_description: "your 20 try-on credit purchase", receipt_number: "WRC-TEST-20261204", entitlement_summary: "20 try-on credits have been added to your Wearo balance.", customer_login_url: `${window.location.origin}/business/sign-in`, dashboard_url: `${window.location.origin}/business/sign-in`, help_center_url: `${window.location.origin}/business/support`, lady_image_url: `${window.location.origin}/wearo-hero-campaign.webp`, wearo_logo_url: `${window.location.origin}/wearo-brand_white_bg.png?v=20261114-email-2` } };
 }
 
 function notificationSample(value, samples) {
@@ -270,6 +275,16 @@ async function loadNotificationTemplates(root) {
   const deleteAll = root.querySelector("#delete-all-email-templates");
   deleteAll.disabled = !allTemplates.some((item) => item.channel === "EMAIL");
   list.innerHTML = data.templates.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Channel</th><th>Purpose</th><th>Category</th><th>Version</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead><tbody>${data.templates.map((item, index) => `<tr><td>${escapeHtml(item.channel)}</td><td><strong>${escapeHtml(item.display_name)}</strong><br><small>${escapeHtml(item.template_key)}</small></td><td>${escapeHtml(displayEnum(item.category))}</td><td>${escapeHtml(item.version)}</td><td><span class="admin-status">${escapeHtml(displayEnum(item.status))}</span></td><td>${escapeHtml(new Date(item.updated_at).toLocaleString())}</td><td><div class="admin-ai-row-actions notification-template-actions"><button class="advertisement-icon-button" type="button" data-edit-template="${index}" aria-label="Edit template" title="Edit template"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z"/></svg></button>${item.channel === "EMAIL" ? `<button class="advertisement-icon-button" type="button" data-preview-template="${index}" aria-label="Preview template" title="Preview template"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.75"/></svg></button><button class="advertisement-icon-button advertisement-icon-button--primary" type="button" data-send-test-template="${escapeHtml(item.template_id)}" data-send-test-template-name="${escapeHtml(item.display_name)}" aria-label="Send test email" title="Send test email"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 11 18-8-8 18-2.5-7.5L3 11Z"/><path d="M10.5 13.5 21 3"/></svg></button>` : ""}${item.status === "DRAFT" ? `<button class="advertisement-icon-button" type="button" data-activate-template="${escapeHtml(item.template_id)}" data-activate-template-name="${escapeHtml(item.display_name)}" data-activate-template-version="${escapeHtml(item.version)}" aria-label="Make template active" title="Make active"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg></button>` : ""}<button class="advertisement-icon-button advertisement-icon-button--danger" type="button" data-delete-template="${escapeHtml(item.template_id)}" data-delete-template-name="${escapeHtml(item.display_name)}" data-delete-template-version="${escapeHtml(item.version)}" data-delete-template-status="${escapeHtml(item.status)}" aria-label="Delete template" title="Delete template"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></td></tr>`).join("")}</tbody></table></div>` : '<p class="admin-empty">No templates configured.</p>';
+  data.templates.forEach((item) => {
+    if (item.status !== "ACTIVE") return;
+    const deleteButton = [...list.querySelectorAll("[data-delete-template]")].find(
+      (button) => button.dataset.deleteTemplate === item.template_id,
+    );
+    deleteButton?.insertAdjacentHTML(
+      "beforebegin",
+      `<button class="advertisement-icon-button" type="button" data-deactivate-template="${escapeHtml(item.template_id)}" data-deactivate-template-name="${escapeHtml(item.display_name)}" data-deactivate-template-version="${escapeHtml(item.version)}" aria-label="Make template draft" title="Make draft"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg></button>`,
+    );
+  });
   list.querySelectorAll("[data-edit-template]").forEach((button) => button.addEventListener("click", () => {
     const template = data.templates[Number(button.dataset.editTemplate)];
     const form = root.querySelector("#notification-template-form");
@@ -308,6 +323,19 @@ async function loadNotificationTemplates(root) {
       const response = await fetch(`${API_ROOT}/admin/notifications/templates/${encodeURIComponent(button.dataset.activateTemplate)}/activate`, { method: "POST", credentials: "same-origin" });
       const result = await response.json();
       if (!response.ok) return void (await wearoAlert({ eyebrow: "Template not activated", title: "Unable to change the active version", message: result.message || result.detail || "Refresh the templates and try again.", confirmLabel: "Understood" }));
+      await loadNotificationTemplates(root);
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  }));
+  list.querySelectorAll("[data-deactivate-template]").forEach((button) => button.addEventListener("click", async () => {
+    const confirmed = await wearoConfirm({ eyebrow: "Template version", title: `Make ${button.dataset.deactivateTemplateName} version ${button.dataset.deactivateTemplateVersion} a draft?`, message: "It will no longer be used for future notifications. You can make it active again at any time.", confirmLabel: "Make draft", cancelLabel: "Keep active", tone: "info" });
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const response = await fetch(`${API_ROOT}/admin/notifications/templates/${encodeURIComponent(button.dataset.deactivateTemplate)}/deactivate`, { method: "POST", credentials: "same-origin" });
+      const result = await response.json();
+      if (!response.ok) return void (await wearoAlert({ eyebrow: "Template not updated", title: "Unable to make this version a draft", message: result.message || result.detail || "Refresh the templates and try again.", confirmLabel: "Understood" }));
       await loadNotificationTemplates(root);
     } finally {
       if (button.isConnected) button.disabled = false;

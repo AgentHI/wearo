@@ -47,6 +47,11 @@ _TEMPLATE_KEYS = {
     "BILLING_PAUSE_DAY_1",
     "BILLING_PAUSE_DAY_3",
     "BILLING_ACCOUNT_PAUSED_DAY_7",
+    "PAYMENT_CONFIRMED",
+    "BILLING_SERVICE_EXPIRING_IN_WEEK",
+    "BILLING_SERVICE_EXPIRING_TODAY",
+    "BILLING_SUSPENSION_IN_WEEK",
+    "BILLING_SERVICE_SUSPENDED_TODAY",
 }
 TEMPLATE_DEFINITIONS: dict[str, tuple[str, str]] = {
     "WELCOME": ("NOTIFICATION", "Welcome"),
@@ -60,6 +65,11 @@ TEMPLATE_DEFINITIONS: dict[str, tuple[str, str]] = {
     "BILLING_PAUSE_DAY_1": ("BILLING", "One day after due date"),
     "BILLING_PAUSE_DAY_3": ("BILLING", "Three days after due date"),
     "BILLING_ACCOUNT_PAUSED_DAY_7": ("BILLING", "Account paused after seven days"),
+    "PAYMENT_CONFIRMED": ("BILLING", "Payment confirmed"),
+    "BILLING_SERVICE_EXPIRING_IN_WEEK": ("BILLING", "Service expiring in one week"),
+    "BILLING_SERVICE_EXPIRING_TODAY": ("BILLING", "Service expiring today"),
+    "BILLING_SUSPENSION_IN_WEEK": ("BILLING", "Service suspension in one week"),
+    "BILLING_SERVICE_SUSPENDED_TODAY": ("BILLING", "Service suspended today"),
 }
 
 
@@ -689,6 +699,40 @@ class PostgresNotificationService:
             )
             return dict(row)
 
+    def deactivate_template(self, template_id: UUID) -> dict[str, object]:
+        """Move an active template back to draft without deleting its version."""
+        now = datetime.now(UTC)
+        with self.engine.begin() as connection:
+            selected = (
+                connection.execute(
+                    text("""SELECT template_id,status FROM communication_templates
+                      WHERE template_id=:id FOR UPDATE"""),
+                    {"id": template_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if selected is None:
+                raise NotificationError("TEMPLATE_NOT_FOUND", "Template version was not found.")
+            if selected["status"] == "DRAFT":
+                return self.template_version(template_id)
+            if selected["status"] != "ACTIVE":
+                raise NotificationError(
+                    "TEMPLATE_NOT_ACTIVE", "Only an active template can be moved to draft."
+                )
+            row = (
+                connection.execute(
+                    text("""UPDATE communication_templates SET status='DRAFT',updated_at=:now
+                      WHERE template_id=:id
+                      RETURNING template_id,channel,template_key,category,display_name,subject,
+                                body,signature,generation_prompt,status,version,updated_at"""),
+                    {"id": template_id, "now": now},
+                )
+                .mappings()
+                .one()
+            )
+            return dict(row)
+
     def delete_template(self, template_id: UUID) -> None:
         with self.engine.begin() as connection:
             template = (
@@ -762,8 +806,14 @@ class PostgresNotificationService:
         scheduled_at: datetime | None = None,
     ) -> UUID:
         key, target = template_key.strip().upper(), recipient.strip()
-        if key not in _TEMPLATE_KEYS or not target:
-            raise NotificationError("INVALID_NOTIFICATION", "Recipient and template are required.")
+        if not target:
+            raise NotificationError("RECIPIENT_REQUIRED", "A notification recipient is required.")
+        if key not in _TEMPLATE_KEYS:
+            raise NotificationError(
+                "INVALID_TEMPLATE_KEY",
+                "This template purpose is unavailable. Restart the API after deploying "
+                "template changes.",
+            )
         job_id, now = uuid4(), datetime.now(UTC)
         with self.engine.begin() as connection:
             result = connection.execute(
@@ -931,11 +981,12 @@ class PostgresNotificationService:
 
     def schedule_billing(self, run_date: date) -> int:
         offsets = {
-            1: "BILLING_DAY_BEFORE",
-            0: "BILLING_DUE_DAY",
-            -1: "BILLING_PAUSE_DAY_1",
-            -3: "BILLING_PAUSE_DAY_3",
-            -7: "BILLING_ACCOUNT_PAUSED_DAY_7",
+            7: ("BILLING_SERVICE_EXPIRING_IN_WEEK",),
+            1: ("BILLING_DAY_BEFORE",),
+            0: ("BILLING_SERVICE_EXPIRING_TODAY", "BILLING_SUSPENSION_IN_WEEK"),
+            -1: ("BILLING_PAUSE_DAY_1",),
+            -3: ("BILLING_PAUSE_DAY_3",),
+            -7: ("BILLING_SERVICE_SUSPENDED_TODAY",),
         }
         count = 0
         with self.engine.connect() as connection:
@@ -948,7 +999,7 @@ class PostgresNotificationService:
                   AND (:month_start OR s.next_billing_at::date BETWEEN :start AND :end)"""),
                     {
                         "start": run_date - timedelta(days=7),
-                        "end": run_date + timedelta(days=1),
+                        "end": run_date + timedelta(days=7),
                         "month_start": run_date.day == 1,
                     },
                 ).mappings()
@@ -972,17 +1023,21 @@ class PostgresNotificationService:
                 )
                 count += 1
             delta = (row["next_billing_at"].date() - run_date).days
-            key = offsets.get(delta)
-            if key:
+            for key in offsets.get(delta, ()):
+                variables: dict[str, object] = {
+                    "name": row["legal_name"],
+                    "amount_due": "the amount shown on your invoice",
+                    "due_date": row["next_billing_at"].date().isoformat(),
+                }
+                if key == "BILLING_SUSPENSION_IN_WEEK":
+                    variables["suspension_date"] = (
+                        row["next_billing_at"].date() + timedelta(days=7)
+                    ).isoformat()
                 self.enqueue(
                     channel="EMAIL",
                     template_key=key,
                     recipient=row["billing_email"],
-                    variables={
-                        "name": row["legal_name"],
-                        "amount_due": "the amount shown on your invoice",
-                        "due_date": row["next_billing_at"].date().isoformat(),
-                    },
+                    variables=variables,
                     deduplication_key=f"billing:{row['subscription_id']}:{key}:{run_date.isoformat()}",
                 )
                 count += 1

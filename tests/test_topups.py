@@ -11,6 +11,7 @@ from apps.api.wearo_api.topups import (
     TopUpError,
     UnavailablePaymentGateway,
     estimate_try_ons,
+    payment_confirmation_details,
     verify_payment_signature,
     verify_webhook_signature,
 )
@@ -107,6 +108,51 @@ def test_try_on_estimates_prefer_offering_rate_and_fallback_to_general_rate() ->
 
 def test_try_on_estimate_is_unknown_without_a_published_rate() -> None:
     assert estimate_try_ons(100, ("BUSINESS",), {})[0]["estimated_try_ons"] is None
+
+
+@pytest.mark.parametrize(
+    ("order", "description", "entitlement"),
+    [
+        (
+            {
+                "revenue_type": "TOKEN_PURCHASE",
+                "amount_minor": 29900,
+                "currency": "inr",
+                "purchased_tokens": 10,
+            },
+            "your Wearo try-on credit purchase",
+            "10 tokens have been added to your Wearo balance.",
+        ),
+        (
+            {
+                "revenue_type": "B2B_TRYON_CREDITS",
+                "amount_minor": 11800,
+                "currency": "INR",
+                "try_on_count": 4,
+            },
+            "your prepaid B2B try-on credit purchase",
+            "4 prepaid B2B try-on credits are now available.",
+        ),
+        (
+            {
+                "revenue_type": "SUBSCRIPTION",
+                "amount_minor": 100000,
+                "currency": "INR",
+                "billing_period_end": object(),
+            },
+            "your Wearo platform-fee invoice",
+            "Your platform-fee invoice has been paid.",
+        ),
+    ],
+)
+def test_payment_confirmation_details_cover_consumer_b2b_and_platform_purchases(
+    order: dict[str, object], description: str, entitlement: str
+) -> None:
+    details = payment_confirmation_details(order)
+
+    assert details["payment_amount"] == "INR " + f"{int(order['amount_minor']) / 100:,.2f}"
+    assert details["payment_description"] == description
+    assert details["entitlement_summary"] == entitlement
 
 
 def test_valid_razorpay_checkout_signature_is_accepted() -> None:

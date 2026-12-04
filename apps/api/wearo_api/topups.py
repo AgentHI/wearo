@@ -169,6 +169,58 @@ def estimate_try_ons(
     return tuple(estimates)
 
 
+def payment_confirmation_details(order: dict[str, object]) -> dict[str, str]:
+    """Build the customer-safe summary for a gateway-confirmed purchase email."""
+    revenue_type = str(order["revenue_type"])
+    purchased_tokens = int(order.get("purchased_tokens") or 0)
+    try_on_count = int(order.get("try_on_count") or 0)
+    store_seat_count = int(order.get("store_seat_count") or 0)
+    amount = f"{str(order['currency']).upper()} {int(order['amount_minor']) / 100:,.2f}"
+
+    if revenue_type == "TOKEN_PURCHASE":
+        description = "your Wearo try-on credit purchase"
+        entitlement = (
+            f"{purchased_tokens:,} token{'s' if purchased_tokens != 1 else ''} "
+            "have been added to your Wearo balance."
+        )
+    elif revenue_type == "B2B_TRYON_CREDITS":
+        description = "your prepaid B2B try-on credit purchase"
+        entitlement = (
+            f"{try_on_count:,} prepaid B2B try-on "
+            f"credit{'s' if try_on_count != 1 else ''} are now available."
+        )
+    elif revenue_type == "B2B_CHECKOUT":
+        description = "your Wearo business checkout"
+        parts: list[str] = []
+        if store_seat_count:
+            parts.append(
+                f"{store_seat_count:,} store seat{'s' if store_seat_count != 1 else ''} "
+                "are active for this billing period"
+            )
+        if try_on_count:
+            parts.append(
+                f"{try_on_count:,} prepaid try-on "
+                f"credit{'s' if try_on_count != 1 else ''} are now available"
+            )
+        entitlement = "; ".join(parts).capitalize() + "." if parts else "Your purchase is active."
+    elif revenue_type == "SUBSCRIPTION":
+        if order.get("billing_period_end") is not None:
+            description = "your Wearo platform-fee invoice"
+            entitlement = "Your platform-fee invoice has been paid."
+        else:
+            description = "your Wearo platform fee"
+            entitlement = "Your Wearo business access is active for the next billing period."
+    else:
+        description = "your Wearo purchase"
+        entitlement = "Your purchase is confirmed."
+
+    return {
+        "payment_description": description,
+        "payment_amount": amount,
+        "entitlement_summary": entitlement,
+    }
+
+
 class PostgresTopUps:
     def __init__(
         self,
@@ -1731,6 +1783,12 @@ class PostgresTopUps:
                         "payment_order": order["payment_order_id"],
                     },
                 )
+            self._enqueue_purchase_confirmation(
+                connection,
+                order=dict(order),
+                receipt_id=receipt_id,
+                receipt_number=f"WRC-{receipt_id.hex[:16].upper()}",
+            )
             connection.execute(
                 text(
                     """INSERT INTO audit_events
@@ -1788,6 +1846,81 @@ class PostgresTopUps:
             "activated": renews_store_seats or postpaid_platform_invoice,
             "receipt_id": receipt_id,
         }
+
+    @staticmethod
+    def _enqueue_purchase_confirmation(
+        connection: Connection,
+        *,
+        order: dict[str, object],
+        receipt_id: UUID,
+        receipt_number: str,
+    ) -> None:
+        """Persist an email job in the payment transaction, once per receipt.
+
+        The notification worker performs delivery after commit.  Keeping the outbox
+        write in this transaction means a failed or rolled-back payment cannot email a
+        false confirmation, and the deduplication key protects against duplicate gateway
+        events.
+        """
+        if order["tenant_id"] is not None:
+            recipient_row = (
+                connection.execute(
+                    text(
+                        """SELECT legal_name, billing_email FROM business_profiles
+                           WHERE tenant_id=:tenant AND account_id=:account"""
+                    ),
+                    {"tenant": order["tenant_id"], "account": order["account_id"]},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if recipient_row is None or not str(recipient_row["billing_email"]).strip():
+                return
+            recipient = str(recipient_row["billing_email"])
+            name = str(recipient_row["legal_name"])
+        else:
+            recipient = connection.execute(
+                text(
+                    """SELECT normalized_value FROM principal_identities
+                       WHERE account_id=:account AND channel='EMAIL' AND verified_at IS NOT NULL
+                       ORDER BY verified_at DESC NULLS LAST LIMIT 1"""
+                ),
+                {"account": order["account_id"]},
+            ).scalar_one_or_none()
+            if not recipient:
+                return
+            recipient = str(recipient)
+            name = "there"
+
+        variables = {
+            "name": name,
+            "receipt_number": receipt_number,
+            **payment_confirmation_details(order),
+        }
+        connection.execute(
+            text(
+                """INSERT INTO communication_jobs
+                   (job_id, channel, template_key, recipient, variables, metadata,
+                    deduplication_key, scheduled_at, created_at, updated_at)
+                   VALUES (:job, 'EMAIL', 'PAYMENT_CONFIRMED', :recipient,
+                           CAST(:variables AS jsonb), CAST(:metadata AS jsonb),
+                           :dedupe, now(), now(), now())
+                   ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL
+                   DO NOTHING"""
+            ),
+            {
+                "job": uuid4(),
+                "recipient": recipient,
+                "variables": json.dumps(variables),
+                "metadata": json.dumps(
+                    {
+                        "payment_order_id": str(order["payment_order_id"]),
+                        "receipt_id": str(receipt_id),
+                    }
+                ),
+                "dedupe": f"payment-confirmation:{order['payment_order_id']}",
+            },
+        )
 
     @staticmethod
     def _apply_refund(

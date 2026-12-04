@@ -1,13 +1,17 @@
-from datetime import UTC, datetime
+from contextlib import AbstractContextManager
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
 
 from apps.api.wearo_api.notification_delivery import (
+    TEMPLATE_DEFINITIONS,
     ClaimedNotification,
     NotificationError,
     NotificationWorker,
     OpenAITemplateGenerator,
+    PostgresNotificationService,
     SesEmailSender,
     _render,
 )
@@ -78,6 +82,133 @@ def test_template_render_requires_every_placeholder() -> None:
     assert _render("Hello [first_name]", {"first_name": "Ananya"}) == "Hello Ananya"
     with pytest.raises(NotificationError, match="Missing template variable"):
         _render("Due {{due_date}}", {})
+
+
+def test_enqueue_distinguishes_missing_recipient_from_unknown_template_key() -> None:
+    service = PostgresNotificationService(cast(Any, object()))
+
+    with pytest.raises(NotificationError) as missing_recipient:
+        service.enqueue(channel="EMAIL", template_key="WELCOME", recipient="", variables={})
+    assert missing_recipient.value.code == "RECIPIENT_REQUIRED"
+
+    with pytest.raises(NotificationError) as unknown_template:
+        service.enqueue(
+            channel="EMAIL",
+            template_key="UNKNOWN",
+            recipient="person@example.com",
+            variables={},
+        )
+    assert unknown_template.value.code == "INVALID_TEMPLATE_KEY"
+
+
+def test_service_lifecycle_email_templates_are_available_for_billing() -> None:
+    assert {
+        "BILLING_SERVICE_EXPIRING_IN_WEEK",
+        "BILLING_SERVICE_EXPIRING_TODAY",
+        "BILLING_SUSPENSION_IN_WEEK",
+        "BILLING_SERVICE_SUSPENDED_TODAY",
+    } <= set(TEMPLATE_DEFINITIONS)
+    assert all(
+        TEMPLATE_DEFINITIONS[key][0] == "BILLING"
+        for key in (
+            "BILLING_SERVICE_EXPIRING_IN_WEEK",
+            "BILLING_SERVICE_EXPIRING_TODAY",
+            "BILLING_SUSPENSION_IN_WEEK",
+            "BILLING_SERVICE_SUSPENDED_TODAY",
+        )
+    )
+
+
+class BillingScheduleRows:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+
+    def mappings(self) -> "BillingScheduleRows":
+        return self
+
+    def __iter__(self) -> object:
+        return iter(self.rows)
+
+
+class BillingScheduleConnection(AbstractContextManager["BillingScheduleConnection"]):
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.rows = rows
+        self.parameters: dict[str, object] = {}
+
+    def __enter__(self) -> "BillingScheduleConnection":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def execute(self, _: object, parameters: dict[str, object]) -> BillingScheduleRows:
+        self.parameters = parameters
+        return BillingScheduleRows(self.rows)
+
+
+class BillingScheduleEngine:
+    def __init__(self, rows: list[dict[str, object]]) -> None:
+        self.connection = BillingScheduleConnection(rows)
+
+    def connect(self) -> BillingScheduleConnection:
+        return self.connection
+
+
+class CapturingBillingScheduleService(PostgresNotificationService):
+    def __init__(self, engine: object) -> None:
+        super().__init__(engine)  # type: ignore[arg-type]
+        self.jobs: list[dict[str, object]] = []
+
+    def enqueue(self, **job: Any) -> object:
+        self.jobs.append(job)
+        return uuid4()
+
+
+def test_billing_schedule_queues_expiry_notice_seven_days_before_due_date() -> None:
+    run_date = date(2026, 12, 4)
+    engine = BillingScheduleEngine(
+        [
+            {
+                "subscription_id": uuid4(),
+                "next_billing_at": datetime(2026, 12, 11, tzinfo=UTC),
+                "billing_email": "billing@example.com",
+                "legal_name": "Wearo Boutique",
+            }
+        ]
+    )
+    service = CapturingBillingScheduleService(engine)
+
+    assert service.schedule_billing(run_date) == 1
+    assert engine.connection.parameters["end"] == run_date + timedelta(days=7)
+    assert service.jobs[0]["template_key"] == "BILLING_SERVICE_EXPIRING_IN_WEEK"
+
+
+def test_billing_schedule_queues_expiry_and_suspension_notices_on_due_day() -> None:
+    run_date = date(2026, 12, 4)
+    service = CapturingBillingScheduleService(
+        BillingScheduleEngine(
+            [
+                {
+                    "subscription_id": uuid4(),
+                    "next_billing_at": datetime(2026, 12, 4, tzinfo=UTC),
+                    "billing_email": "billing@example.com",
+                    "legal_name": "Wearo Boutique",
+                }
+            ]
+        )
+    )
+
+    assert service.schedule_billing(run_date) == 2
+    assert [job["template_key"] for job in service.jobs] == [
+        "BILLING_SERVICE_EXPIRING_TODAY",
+        "BILLING_SUSPENSION_IN_WEEK",
+    ]
+    assert service.jobs[1]["variables"] == {
+        "name": "Wearo Boutique",
+        "amount_due": "the amount shown on your invoice",
+        "due_date": "2026-12-04",
+        "suspension_date": "2026-12-11",
+    }
 
 
 def test_template_generator_builds_optional_multimodal_input() -> None:

@@ -155,6 +155,21 @@ The standalone worker runs `WEARO_WORKER_CONCURRENCY` parallel slots against the
 queue. Multiple worker processes or containers can still provide horizontal scaling; database row
 locking prevents duplicate claims. Use `--concurrency` to override the environment per process.
 
+## Customer billing emails
+
+Run these two durable processes alongside the API in every environment that sends customer email:
+
+```sh
+UV_CACHE_DIR=.uv-cache uv run wearo-notification-worker
+UV_CACHE_DIR=.uv-cache uv run wearo-billing-scheduler
+```
+
+The notification worker delivers queued emails through SES. The billing scheduler runs the
+platform-service lifecycle events once per UTC day, creates due platform invoices, and queues the
+one-week, due-day, suspension-warning, and suspension-day emails. Purchase-confirmation emails
+are queued immediately when the payment webhook confirms a B2C try-on, B2B try-on, or platform-fee
+payment. Both processes are safe to restart: invoice and email deduplication prevent duplicates.
+
 Use `--once` for a scheduler or smoke test. The worker enforces the product's 7 MB upload limit,
 applies the quality gate before publication, records provider/model/request provenance, and
 completes quota settlement in PostgreSQL. Drain or recover all queued work before changing
