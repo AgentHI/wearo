@@ -687,7 +687,8 @@ function designsView() {
       </label>
       <div id="design-customization" class="profile-photo-grid"></div>
       <p id="design-presentation-note" class="field-help"></p>
-      <button id="create-design" class="button button--primary button--full" type="submit">Create design · 3 credits</button>
+      <button id="create-design" class="button button--primary button--full" type="submit" data-design-mode="STANDARD">Create design · 3 credits</button>
+      <button id="create-blouse-varieties" class="button button--quiet button--full" type="submit" data-design-mode="BLOUSE_VARIETIES">Explore all blouse varieties · 3 credits</button>
       <p id="design-status" class="form-status status-panel" role="status" aria-live="polite"></p>
     </form>
     <section class="design-library-section" aria-labelledby="saved-designs-title">
@@ -707,6 +708,7 @@ function attachDesignsFlow(auth) {
   const note = document.querySelector("#design-credit-note");
   const buyCredits = document.querySelector("#design-buy-credits");
   const submit = document.querySelector("#create-design");
+  const varietyButton = document.querySelector("#create-blouse-varieties");
   const library = document.querySelector("#design-library");
   let files = [];
 
@@ -715,7 +717,7 @@ function attachDesignsFlow(auth) {
       references: [["Saree photo", "colour, border, and motif that your blouse should complement"], ["Blouse photo", "the blouse colour and base design to adapt"]],
       fields: ["neck", "sleeves", "embroidery"],
       placeholder: "For example: turn this into a festive blouse that complements the saree border",
-      presentationNote: "Your blouse result is a four-view design board: front, back, side, and a close-up detail. If you have a saved close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
+      presentationNote: "Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
     },
     LEHENGA: {
       references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],
@@ -745,6 +747,7 @@ function attachDesignsFlow(auth) {
       <label>${fieldLabels[field]}<select name="${field}">${selectOptions[field].map((option, index) => `<option value="${index ? option : ""}">${option}</option>`).join("")}</select></label>`).join("");
     form.elements.prompt.placeholder = configuration().placeholder;
     presentationNote.textContent = configuration().presentationNote;
+    varietyButton.hidden = category.value !== "BLOUSE";
   };
 
   const renderReferences = () => {
@@ -777,9 +780,11 @@ function attachDesignsFlow(auth) {
       note.textContent = allowance.notice;
       buyCredits.hidden = Boolean(allowance.can_generate);
       submit.disabled = !allowance.can_generate;
+      varietyButton.disabled = !allowance.can_generate;
     } catch (error) {
       setStatus(status, error.message, "error");
       submit.disabled = true;
+      varietyButton.disabled = true;
     }
   };
 
@@ -803,24 +808,38 @@ function attachDesignsFlow(auth) {
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    const designMode = event.submitter?.dataset.designMode === "BLOUSE_VARIETIES"
+      ? "BLOUSE_VARIETIES"
+      : "STANDARD";
+    const actionButton = designMode === "BLOUSE_VARIETIES" ? varietyButton : submit;
     const selectedFiles = files.filter(Boolean);
     if (!form.reportValidity() || selectedFiles.length < minimumPhotos()) {
       setStatus(status, "Upload every required design photo before creating your design.", "error");
       return;
     }
-    setButtonBusy(submit, true, "Creating design…", "Create design · 3 credits");
+    submit.disabled = true;
+    varietyButton.disabled = true;
+    setButtonBusy(
+      actionButton,
+      true,
+      designMode === "BLOUSE_VARIETIES" ? "Creating varieties…" : "Creating design…",
+      designMode === "BLOUSE_VARIETIES" ? "Explore all blouse varieties · 3 credits" : "Create design · 3 credits",
+    );
     setStatus(status, "Uploading your private design photos…");
     try {
       const uploaded = await Promise.all(selectedFiles.map((file) => upload("DESIGN_REFERENCE", file, auth)));
-      const customization = Object.fromEntries(
-        configuration().fields.map((name) => [name, form.elements[name].value.trim()]).filter(([, value]) => value),
-      );
+      const customization = designMode === "BLOUSE_VARIETIES"
+        ? {}
+        : Object.fromEntries(
+          configuration().fields.map((name) => [name, form.elements[name].value.trim()]).filter(([, value]) => value),
+        );
       const design = await api("/me/designs", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           category: category.value,
-          prompt: form.elements.prompt.value.trim(),
+          design_mode: designMode,
+          prompt: designMode === "BLOUSE_VARIETIES" ? "" : form.elements.prompt.value.trim(),
           customization,
           reference_asset_ids: uploaded.map((asset) => asset.asset_id),
         }),
@@ -836,7 +855,13 @@ function attachDesignsFlow(auth) {
       if (error.code === "DESIGN_CREDITS_REQUIRED") buyCredits.hidden = false;
       await loadAllowance();
     } finally {
-      setButtonBusy(submit, false, "Creating design…", "Create design · 3 credits");
+      setButtonBusy(
+        actionButton,
+        false,
+        designMode === "BLOUSE_VARIETIES" ? "Creating varieties…" : "Creating design…",
+        designMode === "BLOUSE_VARIETIES" ? "Explore all blouse varieties · 3 credits" : "Create design · 3 credits",
+      );
+      await loadAllowance();
     }
   });
   library.addEventListener("click", async (event) => {

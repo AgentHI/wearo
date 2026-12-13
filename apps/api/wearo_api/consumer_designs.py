@@ -17,6 +17,7 @@ from .render_provider import OpenAIImageDesignAdapter, ProviderError, RenderResp
 from .retention import LifecycleError, RetentionService
 
 DesignCategory = Literal["BLOUSE", "LEHENGA"]
+DesignMode = Literal["STANDARD", "BLOUSE_VARIETIES"]
 DESIGN_CATEGORIES: tuple[DesignCategory, ...] = (
     "BLOUSE",
     "LEHENGA",
@@ -76,6 +77,7 @@ class DesignGenerator(Protocol):
         prompt: str,
         references: list[tuple[str, bytes, str]],
         safety_identifier: str,
+        size: str,
     ) -> GeneratedDesign: ...
 
 
@@ -89,9 +91,13 @@ class OpenAIConsumerDesignGenerator:
         prompt: str,
         references: list[tuple[str, bytes, str]],
         safety_identifier: str,
+        size: str,
     ) -> GeneratedDesign:
         response: RenderResponse = self.adapter.generate(
-            prompt=prompt, references=references, safety_identifier=safety_identifier
+            prompt=prompt,
+            references=references,
+            safety_identifier=safety_identifier,
+            size=size,
         )
         return GeneratedDesign(
             response.image,
@@ -108,21 +114,41 @@ def compile_design_prompt(
     prompt: str,
     customization: dict[str, str],
     *,
+    design_mode: DesignMode = "STANDARD",
     use_saved_close_up: bool = False,
 ) -> str:
     if category not in DESIGN_CATEGORIES:
         raise ConsumerDesignError("INVALID_DESIGN_CATEGORY", "Choose a supported apparel category.")
-    clean_prompt = prompt.strip()
+    if design_mode not in {"STANDARD", "BLOUSE_VARIETIES"}:
+        raise ConsumerDesignError("INVALID_DESIGN_MODE", "Choose a supported design presentation.")
+    if design_mode == "BLOUSE_VARIETIES" and category != "BLOUSE":
+        raise ConsumerDesignError(
+            "INVALID_DESIGN_MODE", "Explore all varieties is available for blouse designs only."
+        )
+    # Variety exploration is deliberately independent of the optional brief and controls.
+    clean_prompt = "" if design_mode == "BLOUSE_VARIETIES" else prompt.strip()
+    effective_customization = {} if design_mode == "BLOUSE_VARIETIES" else customization
     parts = [f"The product category is fixed as {category.replace('_', ' ').title()}."]
     if category == "BLOUSE":
-        parts.extend(
-            [
-                "Create exactly one square Indian blouse design board: one output image divided into a clean 2 by 2 grid of four photographic sub-images, with thin warm-neutral gutters and no text.",
-                "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references.",
-                "Every sub-image must show exactly the same completed blouse worn with a complementary saree: top-left is a waist-up front three-quarter view; top-right is a clear back view showing the closure and back-neck design; bottom-left is a side view showing the sleeve and fit; bottom-right is a close-up of the neckline, sleeve cuff, embroidery, or other construction detail.",
-                "Use a polished warm-studio fashion-photo style. Do not create different blouse alternatives, a mood board, captions, labels, a brand logo, watermark, or extra people.",
-            ]
-        )
+        if design_mode == "BLOUSE_VARIETIES":
+            parts.extend(
+                [
+                    "Create exactly one large landscape Indian blouse lookbook board in a 3 by 2 grid of six generous photographic design tiles, with elegant warm-neutral gutters.",
+                    "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references across every tile.",
+                    "Show six distinct, wearable blouse variations that all complement the same supplied saree and blouse context. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back.",
+                    "Make the captions clearly legible, correctly paired with their tile, and limited to the specified name and detail line. Each tile should prominently show the requested blouse design; use a front three-quarter view and include a small, clear back or sleeve-detail inset when it helps show the construction.",
+                    "Use a polished warm-studio fashion-photo look. Keep the same adult woman, saree context, and blouse material palette consistent throughout the board. Do not add other designs, extra people, logos, watermarks, or unrelated text.",
+                ]
+            )
+        else:
+            parts.extend(
+                [
+                    "Create exactly one square Indian blouse design board: one output image divided into a clean 2 by 2 grid of four photographic sub-images, with thin warm-neutral gutters and no text.",
+                    "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references.",
+                    "Every sub-image must show exactly the same completed blouse worn with a complementary saree: top-left is a waist-up front three-quarter view; top-right is a clear back view showing the closure and back-neck design; bottom-left is a side view showing the sleeve and fit; bottom-right is a close-up of the neckline, sleeve cuff, embroidery, or other construction detail.",
+                    "Use a polished warm-studio fashion-photo style. Do not create different blouse alternatives, a mood board, captions, labels, a brand logo, watermark, or extra people.",
+                ]
+            )
         parts.append(
             "The saree and blouse photos are supplied as references. Use the saree photo for colour, "
             "border, and motif context; use the blouse photo for its base construction. Create one blouse "
@@ -153,10 +179,10 @@ def compile_design_prompt(
         )
     if clean_prompt:
         parts.append(f"Design request: {clean_prompt}")
-    if customization:
+    if effective_customization:
         requested = "; ".join(
             f"{key.replace('_', ' ')}: {value.strip()}"
-            for key, value in sorted(customization.items())
+            for key, value in sorted(effective_customization.items())
             if value.strip()
         )
         if requested:
@@ -246,13 +272,17 @@ class ConsumerDesignService:
         customization: dict[str, str],
         reference_asset_ids: list[UUID],
         idempotency_key: str,
+        design_mode: DesignMode = "STANDARD",
     ) -> dict[str, object]:
+        if design_mode == "BLOUSE_VARIETIES":
+            prompt = ""
+            customization = {}
         key = idempotency_key.strip()
         if not key or len(key) > 100:
             raise ConsumerDesignError(
                 "INVALID_IDEMPOTENCY_KEY", "A valid design request key is required."
             )
-        compile_design_prompt(category, prompt, customization)
+        compile_design_prompt(category, prompt, customization, design_mode=design_mode)
         self._validate_references(category, reference_asset_ids)
         early_allowance = self.allowance(account_id)
         if not early_allowance.can_generate:
@@ -312,6 +342,7 @@ class ConsumerDesignService:
                 category,
                 prompt,
                 customization,
+                design_mode=design_mode,
                 use_saved_close_up=close_up_reference is not None,
             )
             safety_identifier = hashlib.sha256(str(account_id).encode()).hexdigest()
@@ -319,6 +350,7 @@ class ConsumerDesignService:
                 prompt=compiled_prompt,
                 references=references,
                 safety_identifier=safety_identifier,
+                size="1536x1024" if design_mode == "BLOUSE_VARIETIES" else "1024x1024",
             )
             stored = self.media.store_design_result(
                 account_id, generated.content, generated.mime_type

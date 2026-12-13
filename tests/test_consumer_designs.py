@@ -33,6 +33,28 @@ def test_blouse_prompt_preserves_a_saved_close_up_when_available() -> None:
     assert "Preserve that adult customer's visible identity" in prompt
 
 
+def test_blouse_varieties_prompt_is_a_larger_named_six_design_board() -> None:
+    prompt = compile_design_prompt(
+        "BLOUSE",
+        "make it bright red",
+        {"neck": "Round neck", "sleeves": "Full sleeves"},
+        design_mode="BLOUSE_VARIETIES",
+    )
+
+    assert "large landscape" in prompt
+    assert "3 by 2 grid of six" in prompt
+    assert "Classic Square Neck" in prompt
+    assert "Boat Neck Teardrop Back" in prompt
+    assert "caption band" in prompt
+    assert "make it bright red" not in prompt
+    assert "Round neck" not in prompt
+
+
+def test_blouse_varieties_is_not_available_for_lehenga() -> None:
+    with pytest.raises(ConsumerDesignError, match="blouse designs only"):
+        compile_design_prompt("LEHENGA", "", {}, design_mode="BLOUSE_VARIETIES")
+
+
 def test_design_prompt_is_optional_when_category_references_are_supplied() -> None:
     prompt = compile_design_prompt("BLOUSE", "   ", {"neck": "Boat neck"})
 
@@ -75,6 +97,8 @@ def test_consumer_shell_wires_the_design_route_and_three_credit_notice() -> None
     assert 'pathname.startsWith("/app/designs")' in source
     assert '"/me/design-allowance"' in source
     assert "Create design · 3 credits" in source
+    assert "Explore all blouse varieties · 3 credits" in source
+    assert 'design_mode: designMode' in source
     assert "Saree photo" in source and "Lehenga photo" in source
     assert "lehenga_colour" in source and "dupatta_colour" in source
     assert "design_asset" in source and "Preparing your saved design for try-on" in source

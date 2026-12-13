@@ -659,13 +659,16 @@ class OpenAIImageDesignAdapter:
         prompt: str,
         references: list[tuple[str, bytes, str]],
         safety_identifier: str,
+        size: str = "1024x1024",
     ) -> RenderResponse:
         if not 0 <= len(references) <= 3:
             raise ProviderError("DESIGN_REFERENCE_COUNT_INVALID", retryable=False)
         if not prompt.strip() or not safety_identifier.strip() or len(safety_identifier) > 128:
             raise ProviderError("DESIGN_REQUEST_INVALID", retryable=False)
+        if size not in {"1024x1024", "1536x1024", "1024x1536"}:
+            raise ProviderError("DESIGN_IMAGE_SIZE_INVALID", retryable=False)
         if not references:
-            return self._generate_from_text(prompt, safety_identifier)
+            return self._generate_from_text(prompt, safety_identifier, size)
         files = [
             OpenAIImageEditAdapter._provider_file(label, content, mime_type)
             for label, content, mime_type in references
@@ -677,6 +680,7 @@ class OpenAIImageDesignAdapter:
             "output_format": "png",
             "quality": "high",
             "safety_identifier": safety_identifier,
+            "size": size,
         }
         timeout = (self.connect_timeout_seconds, self.read_timeout_seconds)
         for attempt in (1, 2):
@@ -695,7 +699,9 @@ class OpenAIImageDesignAdapter:
             time.sleep(0.5 + (secrets.randbelow(251) / 1000))
         raise AssertionError("unreachable")
 
-    def _generate_from_text(self, prompt: str, safety_identifier: str) -> RenderResponse:
+    def _generate_from_text(
+        self, prompt: str, safety_identifier: str, size: str
+    ) -> RenderResponse:
         if self.generation_transport is None:
             raise ProviderError("DESIGN_TEXT_GENERATION_UNAVAILABLE", retryable=False)
         payload = {
@@ -705,6 +711,7 @@ class OpenAIImageDesignAdapter:
             "output_format": "png",
             "quality": "high",
             "safety_identifier": safety_identifier,
+            "size": size,
         }
         for attempt in (1, 2):
             response = self.generation_transport.post_json(

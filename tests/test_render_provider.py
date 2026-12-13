@@ -232,6 +232,7 @@ def test_openai_design_request_preserves_three_ordered_reference_inputs() -> Non
     url, fields, files, headers, timeout = transport.calls[0]
     assert url == "https://api.openai.com/v1/images/edits"
     assert fields["model"] == "gpt-image-2"
+    assert fields["size"] == "1024x1024"
     assert fields["safety_identifier"] == "a" * 64
     assert [file.filename for file in files] == ["main-saree.jpg", "pallu.png", "blouse.webp"]
     assert headers == {"Authorization": "Bearer secret-key"}
@@ -256,6 +257,7 @@ def test_openai_design_can_generate_from_text_without_a_reference_photo() -> Non
     url, payload, headers, timeout = generation_transport.calls[0]
     assert url == "https://api.openai.com/v1/images/generations"
     assert payload["model"] == "gpt-image-2" and payload["quality"] == "high"
+    assert payload["size"] == "1024x1024"
     assert payload["safety_identifier"] == "stable-user-hash"
     assert headers["Authorization"] == "Bearer secret-key" and timeout == 180
     assert result.image == b"openai-result"

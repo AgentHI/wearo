@@ -518,6 +518,7 @@ class ConsumerDesignBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     category: Literal["BLOUSE", "LEHENGA"]
+    design_mode: Literal["STANDARD", "BLOUSE_VARIETIES"] = "STANDARD"
     prompt: str = Field(default="", max_length=2000)
     customization: dict[str, str] = Field(default_factory=dict, max_length=12)
     reference_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
@@ -4516,6 +4517,7 @@ def create_app(
             account_id=session.account_id,
             principal_id=session.principal_id,
             category=body.category,
+            design_mode=body.design_mode,
             prompt=body.prompt,
             customization=body.customization,
             reference_asset_ids=body.reference_asset_ids,
