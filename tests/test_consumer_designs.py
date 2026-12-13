@@ -20,6 +20,8 @@ def test_blouse_prompt_uses_saree_and_blouse_photos() -> None:
     assert "saree and blouse references" in prompt
     assert "neck: Boat neck" in prompt
     assert "generic adult Indian female fashion model" in prompt
+    assert "2 by 2 grid of four photographic sub-images" in prompt
+    assert "clear back view" in prompt and "side view" in prompt
 
 
 def test_blouse_prompt_preserves_a_saved_close_up_when_available() -> None:

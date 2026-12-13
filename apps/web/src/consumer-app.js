@@ -715,7 +715,7 @@ function attachDesignsFlow(auth) {
       references: [["Saree photo", "colour, border, and motif that your blouse should complement"], ["Blouse photo", "the blouse colour and base design to adapt"]],
       fields: ["neck", "sleeves", "embroidery"],
       placeholder: "For example: turn this into a festive blouse that complements the saree border",
-      presentationNote: "If you have a saved close-up profile photo, we use it for your blouse design preview. Otherwise, we use a generic adult model.",
+      presentationNote: "Your blouse result is a four-view design board: front, back, side, and a close-up detail. If you have a saved close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
     },
     LEHENGA: {
       references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],

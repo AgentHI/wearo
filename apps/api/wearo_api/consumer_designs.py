@@ -117,10 +117,10 @@ def compile_design_prompt(
     if category == "BLOUSE":
         parts.extend(
             [
-                "Create exactly one realistic Indian blouse design presentation; return one image, never a collage.",
+                "Create exactly one square Indian blouse design board: one output image divided into a clean 2 by 2 grid of four photographic sub-images, with thin warm-neutral gutters and no text.",
                 "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references.",
-                "Show the blouse worn with a complementary saree in a polished, waist-up fashion portrait on a clean warm studio background.",
-                "Do not add text, labels, a brand logo, watermark, or extra people.",
+                "Every sub-image must show exactly the same completed blouse worn with a complementary saree: top-left is a waist-up front three-quarter view; top-right is a clear back view showing the closure and back-neck design; bottom-left is a side view showing the sleeve and fit; bottom-right is a close-up of the neckline, sleeve cuff, embroidery, or other construction detail.",
+                "Use a polished warm-studio fashion-photo style. Do not create different blouse alternatives, a mood board, captions, labels, a brand logo, watermark, or extra people.",
             ]
         )
         parts.append(
@@ -132,7 +132,8 @@ def compile_design_prompt(
             parts.append(
                 "A saved customer close-up photo is also supplied. Preserve that adult customer's visible "
                 "identity, facial features, hair, skin tone, and expression. Use it only as the person in "
-                "the fashion portrait; do not transfer styling or accessories from the garment references."
+                "each design-board photo where her face is visible; do not transfer styling or accessories "
+                "from the garment references."
             )
         else:
             parts.append(
