@@ -51,10 +51,9 @@ def test_saree_is_not_a_supported_design_category() -> None:
         compile_design_prompt("SAREE", "A wedding saree", {})  # type: ignore[arg-type]
 
 
-def test_design_reference_validation_rejects_duplicate_assets() -> None:
+def test_blouse_reference_validation_allows_one_photo_for_both_roles() -> None:
     asset = uuid4()
-    with pytest.raises(ConsumerDesignError, match="only once"):
-        ConsumerDesignService._validate_references("SAREE", [asset, asset, uuid4()])
+    ConsumerDesignService._validate_references("BLOUSE", [asset, asset])
 
 
 def test_design_migration_declares_one_year_assets_and_private_ownership() -> None:

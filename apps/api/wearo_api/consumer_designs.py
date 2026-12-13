@@ -469,10 +469,8 @@ class ConsumerDesignService:
 
     @staticmethod
     def _validate_references(category: DesignCategory, asset_ids: list[UUID]) -> None:
-        if len(set(asset_ids)) != len(asset_ids):
-            raise ConsumerDesignError(
-                "DUPLICATE_DESIGN_REFERENCE", "Choose each design reference only once."
-            )
+        # Media storage de-duplicates an identical upload. A single photograph can legitimately
+        # show both the saree and blouse, so BLOUSE may use that same stored asset for both roles.
         if category == "LEHENGA" and len(asset_ids) <= 1:
             return
         expected_references = {"BLOUSE": 2, "LEHENGA": 1}[category]
