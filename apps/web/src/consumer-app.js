@@ -213,6 +213,8 @@ function consumerRoute(pathname) {
   if (pathname.startsWith("/app/sign-in")) return "sign-in";
   if (pathname.startsWith("/app/account-status")) return "account-status";
   if (pathname.startsWith("/app/payments")) return "payments";
+  if (pathname.startsWith("/app/designs")) return "designs";
+  if (pathname.startsWith("/app/measurements")) return "measurements";
   if (pathname.startsWith("/app/history")) return "history";
   if (pathname.startsWith("/app/profile")) return "profile";
   if (pathname === "/shop" || pathname.startsWith("/shop/") || pathname.startsWith("/app/try-on")) return "home";
@@ -230,6 +232,8 @@ function resolvedRoute(pathname, auth) {
     home: "/app/",
     history: "/app/history",
     payments: "/app/payments",
+    designs: "/app/designs",
+    measurements: "/app/measurements",
     profile: "/app/profile",
     "account-status": "/app/account-status",
   }[route];
@@ -264,6 +268,8 @@ function consumerFrame(route, content, authenticated, shopDetails = null) {
     home: "See It On You",
     history: "Your Style Gallery",
     payments: "Choose Your Balance",
+    designs: "Design Studio",
+    measurements: "My Measurements",
     profile: "Make It Yours",
     "account-status": "Your Account",
   }[route];
@@ -271,6 +277,7 @@ function consumerFrame(route, content, authenticated, shopDetails = null) {
     ["home", "/app/", "✦", "Try on"],
     ["history", "/app/history", "◫", "Looks"],
     ["payments", "/app/payments", "₹", "Pricing"],
+    ["designs", "/app/designs", "✦", "Design"],
     ["profile", "/app/profile", "○", "Profile"],
   ]
     .map(
@@ -508,6 +515,7 @@ function profileView(auth) {
     <section class="mobile-menu account-menu">
       <div><span>◷</span><div><strong>Retention</strong><small>Product and accepted result media: 30 days</small></div></div>
       <div><span>⌾</span><div><strong>Privacy</strong><small>Not authorised for model training</small></div></div>
+      <a href="/app/measurements"><span>↔</span><div><strong>My Measurements</strong><small>Save and share category-specific details</small></div></a>
       <button id="logout" type="button"><span>↗</span><div><strong>Sign out</strong><small>End this session on this device</small></div></button>
       <button id="open-cancellation" class="account-menu__danger" type="button"><span>⌫</span><div><strong>Cancel subscription &amp; delete account</strong><small>Account and photos remain recoverable for 30 days</small></div></button>
     </section>
@@ -653,6 +661,336 @@ function pendingDeletionView() {
       <button id="pending-logout" class="button button--quiet button--full" type="button">Sign out</button>
       <p id="pending-deletion-status" class="form-status status-panel" role="status" aria-live="polite"></p>
     </section>`;
+}
+
+function designsView() {
+  return `
+    <header class="mobile-title">
+      <p class="eyebrow">Your wardrobe, imagined</p>
+      <h1>Design Studio</h1>
+      <p>Create a wearable design from category-specific garment photos and details. Each design uses 3 try-on credits and is kept for one year.</p>
+    </header>
+    <section class="consumer-card" aria-label="Design credit balance">
+      <strong id="design-credit-summary">Checking your design credits…</strong>
+      <small id="design-credit-note">Each AI design uses 3 try-on credits.</small>
+      <a id="design-buy-credits" class="button button--quiet" href="/app/payments" hidden>Buy try-ons</a>
+    </section>
+    <form id="design-form" class="consumer-card">
+      <label>Design category
+        <select id="design-category" name="category">
+          <option value="BLOUSE">Blouse</option><option value="LEHENGA">Lehenga</option>
+        </select>
+      </label>
+      <div id="design-references" class="design-reference-grid"></div>
+      <label>Describe your design
+        <textarea name="prompt" minlength="3" maxlength="2000" required placeholder="For example: a festive silk blouse with a boat neck, elbow sleeves, and antique gold embroidery"></textarea>
+      </label>
+      <div id="design-customization" class="profile-photo-grid"></div>
+      <p id="design-presentation-note" class="field-help"></p>
+      <button id="create-design" class="button button--primary button--full" type="submit">Create design · 3 credits</button>
+      <p id="design-status" class="form-status status-panel" role="status" aria-live="polite"></p>
+    </form>
+    <section class="design-library-section" aria-labelledby="saved-designs-title">
+      <div class="section-heading"><div><p class="eyebrow">My Designs</p><h2 id="saved-designs-title">Saved designs</h2></div></div>
+      <div id="design-library" class="looks-gallery design-library" aria-live="polite">Loading your designs…</div>
+    </section>`;
+}
+
+function attachDesignsFlow(auth) {
+  const form = document.querySelector("#design-form");
+  const category = document.querySelector("#design-category");
+  const references = document.querySelector("#design-references");
+  const customizationFields = document.querySelector("#design-customization");
+  const presentationNote = document.querySelector("#design-presentation-note");
+  const status = document.querySelector("#design-status");
+  const summary = document.querySelector("#design-credit-summary");
+  const note = document.querySelector("#design-credit-note");
+  const buyCredits = document.querySelector("#design-buy-credits");
+  const submit = document.querySelector("#create-design");
+  const library = document.querySelector("#design-library");
+  let files = [];
+
+  const designConfiguration = {
+    BLOUSE: {
+      references: [["Saree photo", "colour, border, and motif that your blouse should complement"], ["Blouse photo", "the blouse colour and base design to adapt"]],
+      fields: ["neck", "sleeves", "embroidery"],
+      placeholder: "For example: turn this into a festive blouse that complements the saree border",
+      presentationNote: "If you have a saved close-up profile photo, we use it for your blouse design preview. Otherwise, we use a generic adult model.",
+    },
+    LEHENGA: {
+      references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],
+      minimumPhotos: 0,
+      fields: ["lehenga_colour", "dupatta_colour", "embroidery"],
+      placeholder: "For example: a bridal lehenga with rich traditional embroidery and a contrasting dupatta",
+      presentationNote: "Your lehenga result is shown as a product design image.",
+    },
+  };
+  const selectOptions = {
+    neck: ["Choose a neck style", "Round neck", "V-neck", "Boat neck", "Square neck", "Sweetheart neck", "High neck", "Collared neck", "Halter neck"],
+    sleeves: ["Choose a sleeve style", "Sleeveless", "Cap sleeves", "Short sleeves", "Elbow sleeves", "Three-quarter sleeves", "Full sleeves", "Bell sleeves", "Puff sleeves"],
+    embroidery: ["Choose embroidery", "No", "Threadwork", "Zardozi", "Sequin work", "Mirror work", "Beadwork", "Appliqué work"],
+    lehenga_colour: ["Choose lehenga colour", "Red", "Maroon", "Pink", "Gold", "Ivory", "Green", "Blue", "Purple", "Black", "Use photo colours"],
+    dupatta_colour: ["Choose dupatta colour", "Matching lehenga", "Contrasting red", "Contrasting pink", "Contrasting gold", "Contrasting green", "Contrasting blue", "Ivory", "Use photo colours"],
+  };
+  const fieldLabels = {
+    neck: "Neck", sleeves: "Sleeves", embroidery: "Embroidery", lehenga_colour: "Lehenga colour", dupatta_colour: "Dupatta colour",
+  };
+
+  const configuration = () => designConfiguration[category.value];
+  const referenceSlots = () => configuration().references;
+  const minimumPhotos = () => configuration().minimumPhotos ?? referenceSlots().length;
+
+  const renderCustomization = () => {
+    customizationFields.innerHTML = configuration().fields.map((field) => `
+      <label>${fieldLabels[field]}<select name="${field}">${selectOptions[field].map((option, index) => `<option value="${index ? option : ""}">${option}</option>`).join("")}</select></label>`).join("");
+    form.elements.prompt.placeholder = configuration().placeholder;
+    presentationNote.textContent = configuration().presentationNote;
+  };
+
+  const renderReferences = () => {
+    files = [];
+    references.innerHTML = referenceSlots().map(([label, hint], index) => `
+      <label class="design-reference-upload">
+        <span class="design-reference-upload__icon" aria-hidden="true">↑</span>
+        <span class="design-reference-upload__copy"><strong>${label}</strong><small>${hint}</small></span>
+        <span class="design-reference-upload__action" data-design-reference-label="${index}">Choose photo</span>
+        <input type="file" data-design-reference="${index}" accept="image/jpeg,image/png,image/webp" ${minimumPhotos() ? "required" : ""} />
+      </label>`).join("");
+    references.querySelectorAll("[data-design-reference]").forEach((input) => {
+      input.addEventListener("change", () => {
+        const file = input.files?.[0] || null;
+        const index = Number(input.dataset.designReference);
+        files[index] = file;
+        const slot = input.closest(".design-reference-upload");
+        slot.classList.toggle("is-selected", Boolean(file));
+        slot.querySelector(`[data-design-reference-label="${index}"]`).textContent = file?.name || "Choose photo";
+      });
+    });
+  };
+
+  const loadAllowance = async () => {
+    try {
+      const allowance = await api("/me/design-allowance", {}, auth);
+      summary.textContent = allowance.unlimited
+        ? "Unlimited local testing designs"
+        : `${allowance.available_credits} try-on credit${allowance.available_credits === 1 ? "" : "s"} available`;
+      note.textContent = allowance.notice;
+      buyCredits.hidden = Boolean(allowance.can_generate);
+      submit.disabled = !allowance.can_generate;
+    } catch (error) {
+      setStatus(status, error.message, "error");
+      submit.disabled = true;
+    }
+  };
+
+  const loadDesigns = async () => {
+    try {
+      const designs = await api("/me/designs?page=1&page_size=12", {}, auth);
+      library.innerHTML = designs.items?.length ? designs.items.map((design) => `
+        <article class="look-card"><a class="look-card__image" href="${API_BASE}/assets/${encodeURIComponent(design.result_asset_id)}"><img src="${API_BASE}/assets/${encodeURIComponent(design.result_asset_id)}" alt="${escapeHtml(design.category)} design" loading="lazy" /></a>
+          <div class="look-card__meta"><strong>${escapeHtml(design.category.replaceAll("_", " "))}</strong><small>Saved for one year</small>
+          <div class="look-card__actions"><a class="icon-button" href="/app/?design_asset=${encodeURIComponent(design.result_asset_id)}" aria-label="Try this design on" title="Try on">✦</a><a class="icon-button" href="${API_BASE}/assets/${encodeURIComponent(design.result_asset_id)}" download aria-label="Download design" title="Download">↓</a>
+          <button class="icon-button" type="button" data-delete-design="${escapeHtml(design.design_id)}" aria-label="Delete design" title="Delete">⌫</button></div></div></article>`).join("")
+        : "<p class=\"field-help\">Your completed designs will appear here.</p>";
+    } catch (error) {
+      library.textContent = error.message;
+    }
+  };
+
+  category.addEventListener("change", () => {
+    renderReferences();
+    renderCustomization();
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const selectedFiles = files.filter(Boolean);
+    if (!form.reportValidity() || selectedFiles.length < minimumPhotos()) {
+      setStatus(status, "Upload every required design photo before creating your design.", "error");
+      return;
+    }
+    setButtonBusy(submit, true, "Creating design…", "Create design · 3 credits");
+    setStatus(status, "Uploading your private design photos…");
+    try {
+      const uploaded = await Promise.all(selectedFiles.map((file) => upload("DESIGN_REFERENCE", file, auth)));
+      const customization = Object.fromEntries(
+        configuration().fields.map((name) => [name, form.elements[name].value.trim()]).filter(([, value]) => value),
+      );
+      const design = await api("/me/designs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({
+          category: category.value,
+          prompt: form.elements.prompt.value.trim(),
+          customization,
+          reference_asset_ids: uploaded.map((asset) => asset.asset_id),
+        }),
+      }, auth);
+      setStatus(status, "Your design is ready and saved for one year.", "success");
+      form.reset();
+      renderReferences();
+      renderCustomization();
+      await Promise.all([loadAllowance(), loadDesigns()]);
+      window.location.hash = `design-${design.design_id}`;
+    } catch (error) {
+      setStatus(status, error.message, "error");
+      if (error.code === "DESIGN_CREDITS_REQUIRED") buyCredits.hidden = false;
+      await loadAllowance();
+    } finally {
+      setButtonBusy(submit, false, "Creating design…", "Create design · 3 credits");
+    }
+  });
+  library.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-delete-design]");
+    if (!button || !await wearoConfirm({ eyebrow: "Saved design", title: "Delete this design?", message: "Its result and private references will be scheduled for deletion.", confirmLabel: "Delete", cancelLabel: "Keep design" })) return;
+    try {
+      await api(`/me/designs/${encodeURIComponent(button.dataset.deleteDesign)}`, { method: "DELETE" }, auth);
+      await loadDesigns();
+    } catch (error) { setStatus(status, error.message, "error"); }
+  });
+  renderReferences();
+  renderCustomization();
+  loadAllowance();
+  loadDesigns();
+}
+
+const MEASUREMENT_FIELDS = {
+  BLOUSE: ["bust", "shoulder", "armhole", "sleeve_length", "blouse_length"],
+  SAREE: ["bust", "shoulder", "armhole", "sleeve_length", "blouse_length", "waist", "hips", "petticoat_length"],
+  KURTI: ["bust", "waist", "hips", "shoulder", "sleeve_length", "kurti_length"],
+  LEHENGA: ["bust", "waist", "hips", "lehenga_length", "blouse_length"],
+  DRESS: ["bust", "waist", "hips", "shoulder", "sleeve_length", "dress_length"],
+  T_SHIRT: ["bust", "waist", "shoulder", "sleeve_length", "top_length"],
+  OTHER: ["bust", "waist", "hips", "shoulder", "length"],
+};
+
+const MEASUREMENT_LABELS = {
+  bust: "Bust", shoulder: "Shoulder", armhole: "Armhole", sleeve_length: "Sleeve length",
+  blouse_length: "Blouse length", waist: "Waist", hips: "Hips", petticoat_length: "Petticoat length",
+  kurti_length: "Kurti length", lehenga_length: "Lehenga length", dress_length: "Dress length",
+  top_length: "Top length", length: "Length",
+};
+
+function measurementsView() {
+  return `
+    <header class="mobile-title">
+      <p class="eyebrow">Private sizing profile</p><h1>My Measurements</h1>
+      <p>Save the measurements that match an apparel category. Share a clear Wearo.ai measurement card through any app on your device when you choose.</p>
+    </header>
+    <form id="measurement-form" class="consumer-card">
+      <label>Garment category
+        <select id="measurement-category" name="category">
+          <option value="BLOUSE">Blouse</option><option value="SAREE">Saree</option>
+          <option value="KURTI">Kurti</option><option value="LEHENGA">Lehenga</option>
+          <option value="DRESS">Dress</option><option value="T_SHIRT">T-shirt</option><option value="OTHER">Other apparel</option>
+        </select>
+      </label>
+      <label>Wearer name<input id="measurement-name" name="person_name" autocomplete="name" maxlength="120" required placeholder="Name for this measurement card" /></label>
+      <p class="field-help">All values are in centimetres. They are private to your account unless you choose Share.</p>
+      <div id="measurement-fields" class="profile-photo-grid"></div>
+      <button id="save-measurements" class="button button--primary button--full" type="submit">Save measurements</button>
+      <div class="profile-library__actions">
+        <button id="share-measurements" class="button button--quiet" type="button" hidden>Share measurement card</button>
+        <button id="delete-measurements" class="button button--quiet" type="button" hidden>Delete this category</button>
+      </div>
+      <p id="measurement-status" class="form-status status-panel" role="status" aria-live="polite"></p>
+    </form>`;
+}
+
+function attachMeasurementsFlow(auth) {
+  const form = document.querySelector("#measurement-form");
+  const category = document.querySelector("#measurement-category");
+  const fields = document.querySelector("#measurement-fields");
+  const name = document.querySelector("#measurement-name");
+  const status = document.querySelector("#measurement-status");
+  const save = document.querySelector("#save-measurements");
+  const share = document.querySelector("#share-measurements");
+  const remove = document.querySelector("#delete-measurements");
+  let savedProfile = null;
+
+  const renderFields = (values = {}) => {
+    fields.innerHTML = MEASUREMENT_FIELDS[category.value].map((field) => `
+      <label>${MEASUREMENT_LABELS[field]} (cm)
+        <input name="measurement_${field}" type="number" inputmode="decimal" min="10" max="300" step="0.1" required value="${values[field] ?? ""}" />
+      </label>`).join("");
+  };
+
+  const load = async () => {
+    savedProfile = null;
+    share.hidden = true;
+    remove.hidden = true;
+    renderFields();
+    try {
+      const profile = await api(`/me/measurements/${encodeURIComponent(category.value)}`, {}, auth);
+      savedProfile = profile;
+      name.value = profile.person_name;
+      renderFields(profile.measurements);
+      share.hidden = false;
+      remove.hidden = false;
+      setStatus(status, `Saved ${new Date(profile.updated_at).toLocaleDateString("en-IN")}.`, "success");
+    } catch (error) {
+      if (error.code === "MEASUREMENT_UNAVAILABLE") return;
+      setStatus(status, error.message, "error");
+    }
+  };
+
+  category.addEventListener("change", load);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    const measurements = Object.fromEntries(MEASUREMENT_FIELDS[category.value].map((field) => [
+      field,
+      Number(form.elements[`measurement_${field}`].value),
+    ]));
+    setButtonBusy(save, true, "Saving measurements…", "Save measurements");
+    try {
+      savedProfile = await api(`/me/measurements/${encodeURIComponent(category.value)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ person_name: name.value.trim(), unit: "CM", measurements }),
+      }, auth);
+      share.hidden = false;
+      remove.hidden = false;
+      setStatus(status, "Measurements saved privately. You control when they are shared.", "success");
+    } catch (error) {
+      setStatus(status, error.message, "error");
+    } finally {
+      setButtonBusy(save, false, "Saving measurements…", "Save measurements");
+    }
+  });
+  share.addEventListener("click", async () => {
+    if (!savedProfile) return;
+    const lines = [
+      "Wearo.ai Measurement Card",
+      `Name: ${savedProfile.person_name}`,
+      `Category: ${savedProfile.category.replaceAll("_", " ")}`,
+      "Measurements (cm):",
+      ...savedProfile.fields.map((field) => `${MEASUREMENT_LABELS[field]}: ${savedProfile.measurements[field]} cm`),
+    ];
+    const text = lines.join("\n");
+    try {
+      if (navigator.share) await navigator.share({ title: "Wearo.ai measurements", text });
+      else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        setStatus(status, "Measurement card copied. Paste it into any channel.", "success");
+      } else {
+        setStatus(status, text, "success");
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") setStatus(status, "Could not open sharing. Try again or copy the card.", "error");
+    }
+  });
+  remove.addEventListener("click", async () => {
+    if (!await wearoConfirm({ eyebrow: "Measurements", title: "Delete these measurements?", message: "This removes the saved details for the selected category.", confirmLabel: "Delete", cancelLabel: "Keep" })) return;
+    try {
+      await api(`/me/measurements/${encodeURIComponent(category.value)}`, { method: "DELETE" }, auth);
+      name.value = "";
+      savedProfile = null;
+      share.hidden = true;
+      remove.hidden = true;
+      renderFields();
+      setStatus(status, "Measurements deleted.", "success");
+    } catch (error) { setStatus(status, error.message, "error"); }
+  });
+  load();
 }
 
 function historyView() {
@@ -2168,6 +2506,28 @@ function attachHomeFlow(auth) {
     }
   };
 
+  const loadDesignItem = async () => {
+    const assetId = new URLSearchParams(window.location.search).get("design_asset");
+    if (!assetId) return;
+    setStatus(status, "Preparing your saved design for try-on…");
+    try {
+      const response = await fetch(`${API_BASE}/assets/${encodeURIComponent(assetId)}`, {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) throw apiError(response, await readApiBody(response));
+      const image = await response.blob();
+      if (!image.type.startsWith("image/")) throw new Error("This saved design is unavailable.");
+      const extension = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
+      selectItemFile(new File([image], `wearo-design.${extension}`, { type: image.type }), "Saved design");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("design_asset");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    } catch (error) {
+      setStatus(status, error.message, "error");
+    }
+  };
+
   itemUploadInput.addEventListener("change", () => {
     const file = itemUploadInput.files?.[0];
     if (file) selectItemFile(file, "Wearable image");
@@ -2306,6 +2666,7 @@ function attachHomeFlow(auth) {
   loadProfilePhotos().then(async () => {
     await refreshAllowance();
     await loadSmartAdItem();
+    await loadDesignItem();
   });
 }
 
@@ -2698,10 +3059,12 @@ export function renderConsumerApp(root, pathname) {
     home: homeView,
     history: historyView,
     payments: paymentsView,
+    designs: designsView,
+    measurements: measurementsView,
     profile: () => profileView(auth),
     "account-status": pendingDeletionView,
   };
-  const titles = { "sign-in": "Sign in", home: "Try on", history: "Looks", payments: "Pricing", profile: "Profile", "account-status": "Account status" };
+  const titles = { "sign-in": "Sign in", home: "Try on", history: "Looks", payments: "Pricing", designs: "Design Studio", measurements: "My Measurements", profile: "Profile", "account-status": "Account status" };
   document.title = `${titles[route]} · Wearo`;
   root.innerHTML = consumerFrame(route, views[route](), Boolean(auth), shopDetails);
   attachInstallButton();
@@ -2716,6 +3079,8 @@ export function renderConsumerApp(root, pathname) {
     loadConsumerPricing(auth);
     attachConsumerBillingHistory(auth);
   }
+  if (route === "designs") attachDesignsFlow(auth);
+  if (route === "measurements") attachMeasurementsFlow(auth);
   if (route === "account-status") attachPendingDeletionFlow(auth);
   if (auth && shopContext && route !== "home") {
     ensureSponsoredSession(auth).catch(() => { /* The home screen will show actionable errors. */ });

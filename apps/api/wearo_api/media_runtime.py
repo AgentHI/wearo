@@ -193,13 +193,21 @@ def private_blob_store_from_env() -> PrivateBlobStore:
 
 class PostgresMediaRuntime:
     maximum_bytes = 15 * 1024 * 1024
-    automatically_expiring_purposes = {"RENDER_RESULT"}
+    automatic_retention_days = {
+        "RENDER_RESULT": 30,
+        "DESIGN_REFERENCE": 365,
+        "DESIGN_RESULT": 365,
+    }
     mime_formats = {
         "image/jpeg": "JPEG",
         "image/png": "PNG",
         "image/webp": "WEBP",
     }
-    purposes = {"PERSON": "PERSON_SOURCE", "PRODUCT": "PRODUCT_SOURCE"}
+    purposes = {
+        "PERSON": "PERSON_SOURCE",
+        "PRODUCT": "PRODUCT_SOURCE",
+        "DESIGN_REFERENCE": "DESIGN_REFERENCE",
+    }
 
     def __init__(
         self,
@@ -220,6 +228,11 @@ class PostgresMediaRuntime:
 
     def store_result(self, account_id: UUID, content: bytes, content_type: str) -> UUID:
         return self._store(account_id, "RENDER_RESULT", content, content_type).asset_id
+
+    def store_design_result(
+        self, account_id: UUID, content: bytes, content_type: str
+    ) -> StoredMedia:
+        return self._store(account_id, "DESIGN_RESULT", content, content_type)
 
     def store_business_logo(
         self, account_id: UUID, content: bytes, content_type: str
@@ -283,6 +296,24 @@ class PostgresMediaRuntime:
                     {"account": account_id, "purpose": purpose, "hash": digest},
                 ).one_or_none()
             if existing is not None and self.blobs.get(existing.object_key) == content:
+                if purpose in self.automatic_retention_days:
+                    with self.engine.begin() as connection:
+                        connection.execute(
+                            text(
+                                """UPDATE media_assets
+                                   SET retention_state='EXPIRING',
+                                       delete_after=:delete_after,
+                                       updated_at=now()
+                                   WHERE asset_id=:asset AND account_id=:account
+                                     AND deletion_state='RETAINED'"""
+                            ),
+                            {
+                                "asset": existing.asset_id,
+                                "account": account_id,
+                                "delete_after": datetime.now(UTC)
+                                + timedelta(days=self.automatic_retention_days[purpose]),
+                            },
+                        )
                 return StoredMedia(
                     asset_id=existing.asset_id,
                     account_id=account_id,
@@ -299,6 +330,8 @@ class PostgresMediaRuntime:
             "BUSINESS_LOGO": "business-logos",
             "ADVERTISEMENT": "advertisements",
             "SMART_AD": "smart-ads",
+            "DESIGN_REFERENCE": "design-references",
+            "DESIGN_RESULT": "design-results",
         }[purpose]
         object_key = f"private/accounts/{account_id.hex}/{purpose_prefix}/{asset_id.hex}"
         self.blobs.put(object_key, content, normalized_type)
@@ -339,13 +372,12 @@ class PostgresMediaRuntime:
                         "mime": normalized_type,
                         "purpose": purpose,
                         "retention_state": (
-                            "EXPIRING"
-                            if purpose in self.automatically_expiring_purposes
-                            else "ACTIVE"
+                            "EXPIRING" if purpose in self.automatic_retention_days else "ACTIVE"
                         ),
                         "delete_after": (
-                            datetime.now(UTC) + timedelta(days=30)
-                            if purpose in self.automatically_expiring_purposes
+                            datetime.now(UTC)
+                            + timedelta(days=self.automatic_retention_days[purpose])
+                            if purpose in self.automatic_retention_days
                             else None
                         ),
                     },

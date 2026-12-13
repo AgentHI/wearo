@@ -14,6 +14,7 @@ from apps.api.wearo_api.render_provider import (
     BytePlusImageGenerationAdapter,
     HttpResponse,
     MultipartFile,
+    OpenAIImageDesignAdapter,
     OpenAIImageEditAdapter,
     ProviderError,
     RenderQuality,
@@ -214,6 +215,52 @@ def test_openai_request_uses_two_references_and_records_provenance() -> None:
     assert partials == []
 
 
+def test_openai_design_request_preserves_three_ordered_reference_inputs() -> None:
+    transport = MultipartTransport([openai_success()])
+    result = OpenAIImageDesignAdapter(
+        transport, api_key="secret-key", model="gpt-image-2"
+    ).generate(
+        prompt="Create a saree design from the ordered references.",
+        references=[
+            ("main-saree", b"main", "image/jpeg"),
+            ("pallu", b"pallu", "image/png"),
+            ("blouse", b"blouse", "image/webp"),
+        ],
+        safety_identifier="a" * 64,
+    )
+
+    url, fields, files, headers, timeout = transport.calls[0]
+    assert url == "https://api.openai.com/v1/images/edits"
+    assert fields["model"] == "gpt-image-2"
+    assert fields["safety_identifier"] == "a" * 64
+    assert [file.filename for file in files] == ["main-saree.jpg", "pallu.png", "blouse.webp"]
+    assert headers == {"Authorization": "Bearer secret-key"}
+    assert timeout == (15, 180)
+    assert result.image == b"openai-result"
+
+
+def test_openai_design_can_generate_from_text_without_a_reference_photo() -> None:
+    generation_transport = Transport([openai_success()])
+    adapter = OpenAIImageDesignAdapter(
+        MultipartTransport([]),
+        api_key="secret-key",
+        generation_transport=generation_transport,
+    )
+
+    result = adapter.generate(
+        prompt="Create a maroon bridal lehenga with antique gold zardozi embroidery.",
+        references=[],
+        safety_identifier="stable-user-hash",
+    )
+
+    url, payload, headers, timeout = generation_transport.calls[0]
+    assert url == "https://api.openai.com/v1/images/generations"
+    assert payload["model"] == "gpt-image-2" and payload["quality"] == "high"
+    assert payload["safety_identifier"] == "stable-user-hash"
+    assert headers["Authorization"] == "Bearer secret-key" and timeout == 180
+    assert result.image == b"openai-result"
+
+
 def test_person_preservation_wrappers_are_idempotent_and_keep_existing_instructions() -> None:
     existing = "Existing jewellery instructions must remain unchanged."
 
@@ -250,12 +297,14 @@ def test_runware_dimensions_preserve_person_aspect_ratio_and_pixel_budget() -> N
     encoded = io.BytesIO()
     image.save(encoded, format="JPEG")
 
-    assert runware_aspect_dimensions(
-        encoded.getvalue(), target_dimension=1536
-    ) == {"width": 1152, "height": 2048}
-    assert runware_aspect_dimensions(
-        encoded.getvalue(), target_dimension=1024
-    ) == {"width": 768, "height": 1344}
+    assert runware_aspect_dimensions(encoded.getvalue(), target_dimension=1536) == {
+        "width": 1152,
+        "height": 2048,
+    }
+    assert runware_aspect_dimensions(encoded.getvalue(), target_dimension=1024) == {
+        "width": 768,
+        "height": 1344,
+    }
 
 
 def test_openai_streaming_mode_remains_compatible() -> None:

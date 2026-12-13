@@ -398,8 +398,14 @@ class OpenAIAnalysisClient:
 
 
 class RequestsJsonTransport:
-    def __init__(self, session: requests.Session | None = None) -> None:
+    def __init__(
+        self,
+        session: requests.Session | None = None,
+        *,
+        transport_error_code: str = "VERTEX_TRANSPORT_ERROR",
+    ) -> None:
         self.session = session or requests.Session()
+        self.transport_error_code = transport_error_code
 
     def post_json(
         self,
@@ -417,7 +423,7 @@ class RequestsJsonTransport:
                 timeout=timeout_seconds,
             )
         except requests.RequestException:
-            raise ProviderError("VERTEX_TRANSPORT_ERROR", retryable=True) from None
+            raise ProviderError(self.transport_error_code, retryable=True) from None
         try:
             body = response.json()
         except requests.JSONDecodeError:

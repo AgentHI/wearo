@@ -1132,7 +1132,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .privacy-card { display: flex; gap: .8rem; margin-top: 1rem; padding: 1rem; border-radius: 1rem; background: var(--state-lilac); }
 .privacy-card > span { display: grid; flex: 0 0 auto; width: 2rem; height: 2rem; place-items: center; border-radius: 50%; color: white; background: var(--brand-plum); }
 .privacy-card p { margin: .2rem 0 0; color: var(--ink-mauve); font-size: .8rem; }
-.bottom-nav { position: fixed; z-index: 30; bottom: 0; left: 50%; display: grid; width: min(100%, 36rem); grid-template-columns: repeat(4, 1fr); padding: .45rem .5rem max(.45rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--border-mauve); background: rgb(255 253 251 / 95%); box-shadow: 0 -.5rem 2rem rgb(92 11 80 / 8%); transform: translateX(-50%); backdrop-filter: blur(14px); }
+.bottom-nav { position: fixed; z-index: 30; bottom: 0; left: 50%; display: grid; width: min(100%, 36rem); grid-template-columns: repeat(5, 1fr); padding: .45rem .5rem max(.45rem, env(safe-area-inset-bottom)); border-top: 1px solid var(--border-mauve); background: rgb(255 253 251 / 95%); box-shadow: 0 -.5rem 2rem rgb(92 11 80 / 8%); transform: translateX(-50%); backdrop-filter: blur(14px); }
 .bottom-nav a { display: grid; min-height: 3.6rem; place-items: center; align-content: center; gap: .15rem; border-radius: .75rem; color: var(--ink-mauve); text-decoration: none; }
 .bottom-nav a > span { font-size: 1.15rem; }
 .bottom-nav a small { font-size: .68rem; }
@@ -1551,6 +1551,25 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .profile-library__add:has(input:disabled), .profile-library__add:disabled { opacity: .45; cursor: default; }
 .profile-library__add input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .profile-library__grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; }
+.design-reference-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .7rem; }
+.design-reference-upload { display: grid; grid-template-columns: 2.35rem minmax(0, 1fr) auto; min-height: 6.5rem; align-items: center; gap: .7rem; padding: .8rem; border: 1px dashed var(--brand-plum); border-radius: .9rem; color: var(--ink-charcoal); background: linear-gradient(145deg, #fff, var(--surface-soft)); cursor: pointer; transition: border-color .2s ease, background .2s ease, box-shadow .2s ease; }
+.design-reference-upload:hover { border-color: var(--brand-gold); background: #fffaf2; box-shadow: var(--shadow-sm); }
+.design-reference-upload:focus-within { outline: 3px solid rgb(201 164 107 / 48%); outline-offset: 2px; }
+.design-reference-upload.is-selected { border-style: solid; border-color: var(--success); background: #f5fbf6; }
+.design-reference-upload input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.design-reference-upload__icon { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border-radius: .7rem; color: var(--brand-plum); background: var(--state-lilac); font-size: 1.2rem; font-weight: 800; }
+.design-reference-upload.is-selected .design-reference-upload__icon { color: white; background: var(--success); }
+.design-reference-upload__copy { display: grid; min-width: 0; gap: .16rem; }
+.design-reference-upload__copy strong { color: var(--brand-plum); font-size: .82rem; }
+.design-reference-upload__copy small { color: var(--ink-mauve); font-size: .68rem; line-height: 1.35; }
+.design-reference-upload__action { max-width: 7rem; overflow: hidden; padding: .42rem .58rem; border: 1px solid var(--brand-plum); border-radius: .6rem; color: var(--brand-plum); background: white; font-size: .68rem; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.design-reference-upload.is-selected .design-reference-upload__action { border-color: var(--success); color: var(--success); }
+.design-library-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--border-mauve); }
+.design-library-section .section-heading { padding: 0 .25rem; }
+.design-library-section .section-heading .eyebrow { margin-bottom: .2rem; }
+.design-library-section .section-heading h2 { margin: 0; }
+.design-library { margin-top: 1rem; }
+.design-library > .field-help { min-height: 8rem; margin: 0; padding: 1.25rem; border: 1px dashed var(--border-mauve); border-radius: 1rem; color: var(--ink-mauve); background: rgb(255 255 255 / 64%); line-height: 1.5; }
 .profile-library__item { position: relative; min-width: 0; margin: 0; overflow: hidden; border-radius: .7rem; background: var(--surface-soft); }
 .profile-library__item img { display: block; width: 100%; aspect-ratio: 1; background: var(--surface-soft); object-fit: contain; object-position: center; }
 .profile-library__delete { position: absolute; z-index: 2; top: .3rem; right: .3rem; display: grid; width: 1.7rem; height: 1.7rem; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 80%); border-radius: 50%; color: white; background: rgb(45 20 49 / 82%); box-shadow: 0 .2rem .55rem rgb(20 8 23 / 28%); font: 700 1.15rem/1 sans-serif; cursor: pointer; opacity: 0; transform: scale(.88); transition: opacity .15s ease, transform .15s ease; }
@@ -1595,7 +1614,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .pending-deletion h1 { max-width: 18ch; }
 .pending-deletion .lede { max-width: 34rem; margin: 0; }
 .pending-deletion .notice { width: 100%; margin: .5rem 0; text-align: left; }
-.bottom-nav { grid-template-columns: repeat(4, 1fr); }
+.bottom-nav { grid-template-columns: repeat(5, 1fr); }
 
 .consumer-policy-grid { display: grid; gap: .8rem; margin-top: 1rem; }
 .consumer-policy-card { display: flex; gap: .85rem; padding: 1rem; border: 1px solid var(--border-mauve); border-radius: 1rem; background: white; box-shadow: var(--shadow-sm); }
@@ -1789,6 +1808,8 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .profile-optional-consent > small { margin-left: 1.55rem; }
   .profile-save-button { min-height: 2.7rem; font-size: .82rem; }
   .profile-library__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .design-reference-grid { grid-template-columns: 1fr; }
+  .design-reference-upload { min-height: 5.6rem; }
   .photo-picker-dialog { width: 100%; max-height: 82dvh; margin: auto 0 0; border-radius: 1.35rem 1.35rem 0 0; }
   .photo-picker-grid { grid-template-columns: 1fr; }
   .person-preview { min-height: 13rem; }

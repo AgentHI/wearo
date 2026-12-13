@@ -401,9 +401,7 @@ class OpenAIImageEditAdapter:
     provider = "OPENAI"
     region = "global"
     endpoint = "https://api.openai.com/v1/images/edits"
-    prompt = apparel_accessory_preserving_prompt(
-        person_preserving_prompt(APPAREL_TRYON_PROMPT)
-    )
+    prompt = apparel_accessory_preserving_prompt(person_preserving_prompt(APPAREL_TRYON_PROMPT))
 
     def __init__(
         self,
@@ -623,6 +621,105 @@ class OpenAIImageEditAdapter:
             attempts,
             usage,
         )
+
+
+class OpenAIImageDesignAdapter:
+    """Create a product-only apparel design from up to three private references."""
+
+    provider = "OPENAI"
+    region = "global"
+    endpoint = "https://api.openai.com/v1/images/edits"
+    generation_endpoint = "https://api.openai.com/v1/images/generations"
+    _event_image = staticmethod(OpenAIImageEditAdapter._event_image)
+
+    def __init__(
+        self,
+        transport: MultipartHttpTransport,
+        *,
+        api_key: str,
+        generation_transport: HttpTransport | None = None,
+        model: str = "gpt-image-2",
+        connect_timeout_seconds: int = 15,
+        read_timeout_seconds: int = 180,
+    ) -> None:
+        if not api_key.strip():
+            raise ValueError("OpenAI API key is required")
+        if model not in OPENAI_IMAGE_MODELS:
+            raise ValueError("approved OpenAI image model is required")
+        self.transport = transport
+        self.generation_transport = generation_transport
+        self.api_key = api_key
+        self.model = model
+        self.connect_timeout_seconds = connect_timeout_seconds
+        self.read_timeout_seconds = read_timeout_seconds
+
+    def generate(
+        self,
+        *,
+        prompt: str,
+        references: list[tuple[str, bytes, str]],
+        safety_identifier: str,
+    ) -> RenderResponse:
+        if not 0 <= len(references) <= 3:
+            raise ProviderError("DESIGN_REFERENCE_COUNT_INVALID", retryable=False)
+        if not prompt.strip() or not safety_identifier.strip() or len(safety_identifier) > 128:
+            raise ProviderError("DESIGN_REQUEST_INVALID", retryable=False)
+        if not references:
+            return self._generate_from_text(prompt, safety_identifier)
+        files = [
+            OpenAIImageEditAdapter._provider_file(label, content, mime_type)
+            for label, content, mime_type in references
+        ]
+        fields = {
+            "model": self.model,
+            "prompt": prompt,
+            "n": "1",
+            "output_format": "png",
+            "quality": "high",
+            "safety_identifier": safety_identifier,
+        }
+        timeout = (self.connect_timeout_seconds, self.read_timeout_seconds)
+        for attempt in (1, 2):
+            response = self.transport.post_multipart(
+                self.endpoint,
+                fields,
+                files,
+                {"Authorization": f"Bearer {self.api_key}"},
+                timeout,
+            )
+            if response.status == 200:
+                return OpenAIImageEditAdapter._decode_response(self, response, attempt)
+            retryable = response.status in {408, 409, 429, 500, 502, 503, 504}
+            if not retryable or attempt == 2:
+                raise ProviderError(f"OPENAI_HTTP_{response.status}", retryable=retryable)
+            time.sleep(0.5 + (secrets.randbelow(251) / 1000))
+        raise AssertionError("unreachable")
+
+    def _generate_from_text(self, prompt: str, safety_identifier: str) -> RenderResponse:
+        if self.generation_transport is None:
+            raise ProviderError("DESIGN_TEXT_GENERATION_UNAVAILABLE", retryable=False)
+        payload = {
+            "model": self.model,
+            "prompt": prompt,
+            "n": 1,
+            "output_format": "png",
+            "quality": "high",
+            "safety_identifier": safety_identifier,
+        }
+        for attempt in (1, 2):
+            response = self.generation_transport.post_json(
+                self.generation_endpoint,
+                payload,
+                {"Authorization": f"Bearer {self.api_key}"},
+                self.read_timeout_seconds,
+            )
+            if response.status == 200:
+                return OpenAIImageEditAdapter._decode_response(self, response, attempt)
+            retryable = response.status in {408, 409, 429, 500, 502, 503, 504}
+            if not retryable or attempt == 2:
+                raise ProviderError(f"OPENAI_HTTP_{response.status}", retryable=retryable)
+            time.sleep(0.5 + (secrets.randbelow(251) / 1000))
+        raise AssertionError("unreachable")
 
 
 class BytePlusImageGenerationAdapter:

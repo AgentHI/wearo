@@ -116,6 +116,12 @@ from .communications_governance import (
     PostgresCommunicationsGovernance,
 )
 from .consent import ConsentAttestation, ConsentError, ConsentService
+from .consumer_designs import (
+    ConsumerDesignError,
+    ConsumerDesignService,
+    OpenAIConsumerDesignGenerator,
+)
+from .consumer_measurements import ConsumerMeasurementError, ConsumerMeasurementService
 from .contact_enquiries import (
     ContactEnquiryError,
     ContactPurpose,
@@ -135,6 +141,8 @@ from .external_runtime import (
     AnalysisServiceError,
     HttpAnalysisClient,
     OpenAIAnalysisClient,
+    RequestsJsonTransport,
+    RequestsMultipartTransport,
 )
 from .google_drive import (
     DriveIntegrationError,
@@ -170,6 +178,7 @@ from .postgres_beta import (
 from .postgres_catalog import PostgresCatalogStore
 from .postgres_retention import PostgresLifecycleStore
 from .render_preflight import BetaRenderPreflightService, RenderPreflightError
+from .render_provider import OpenAIImageDesignAdapter
 from .render_runtime import DurableRenderError, DurableRenderJob, PostgresRenderRuntime
 from .retail_tryon_pricing import PostgresRetailTryOnPricing, RetailTryOnPricingError
 from .retention import LifecycleError, RetentionService
@@ -229,6 +238,8 @@ class ApiContainer:
     profiles: PersonProfileService
     quota: FreeTryOnQuotaService
     renders: PostgresRenderRuntime
+    consumer_designs: ConsumerDesignService | None = None
+    consumer_measurements: ConsumerMeasurementService | None = None
     retention: RetentionService | None = None
     catalog: CatalogService | None = None
     business_platform: PostgresBusinessPlatform | None = None
@@ -501,6 +512,23 @@ class ProfileBody(BaseModel):
     images: list[ProfileImageBody] = Field(default_factory=list, max_length=10)
     height_cm: float | None = Field(default=None, ge=80, le=260)
     weight_kg: float | None = Field(default=None, ge=20, le=350)
+
+
+class ConsumerDesignBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["BLOUSE", "LEHENGA"]
+    prompt: str = Field(min_length=3, max_length=2000)
+    customization: dict[str, str] = Field(default_factory=dict, max_length=12)
+    reference_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
+
+
+class ConsumerMeasurementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    person_name: str = Field(min_length=1, max_length=120)
+    unit: Literal["CM"] = "CM"
+    measurements: dict[str, float] = Field(min_length=1, max_length=12)
 
 
 class QuoteBody(BaseModel):
@@ -1159,6 +1187,8 @@ def create_app(
     @app.exception_handler(SponsoredTryOnError)
     @app.exception_handler(AccountLifecycleError)
     @app.exception_handler(ContactEnquiryError)
+    @app.exception_handler(ConsumerDesignError)
+    @app.exception_handler(ConsumerMeasurementError)
     @app.exception_handler(ConsentError)
     @app.exception_handler(MediaRuntimeError)
     @app.exception_handler(RenderPreflightError)
@@ -1196,6 +1226,8 @@ def create_app(
             "TRY_ON_STATUS_UNAVAILABLE",
             "SMART_AD_UNAVAILABLE",
             "SMART_AD_IMAGE_UNAVAILABLE",
+            "DESIGN_UNAVAILABLE",
+            "MEASUREMENT_UNAVAILABLE",
         }:
             status = 404
         elif code in {
@@ -1212,6 +1244,7 @@ def create_app(
             "SMART_AD_DAILY_LIMIT_REACHED",
             "SMART_AD_GENERATION_IN_PROGRESS",
             "SMART_AD_SCHEDULE_LOCKED",
+            "DESIGN_CREDITS_REQUIRED",
         }:
             status = 409
         elif code == "INVALID_PAYMENT_SIGNATURE":
@@ -4451,6 +4484,100 @@ def create_app(
         container.profiles.delete(profile.profile_id, session.account_id)
         return {"ok": True}
 
+    @app.get("/api/v1/me/design-allowance")
+    def design_allowance(request: Request) -> dict[str, object]:
+        session = _authenticate(request, container)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        return container.consumer_designs.allowance(session.account_id).json()
+
+    @app.get("/api/v1/me/designs")
+    def list_consumer_designs(
+        request: Request,
+        page: Annotated[int, Query(ge=1)] = 1,
+        page_size: Annotated[int, Query(ge=1, le=50)] = 12,
+    ) -> dict[str, object]:
+        session = _authenticate(request, container)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        return container.consumer_designs.list(session.account_id, page=page, page_size=page_size)
+
+    @app.post("/api/v1/me/designs", status_code=201)
+    def create_consumer_design(
+        body: ConsumerDesignBody,
+        request: Request,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        return container.consumer_designs.create(
+            account_id=session.account_id,
+            principal_id=session.principal_id,
+            category=body.category,
+            prompt=body.prompt,
+            customization=body.customization,
+            reference_asset_ids=body.reference_asset_ids,
+            idempotency_key=idempotency_key,
+        )
+
+    @app.delete("/api/v1/me/designs/{design_id}", status_code=202)
+    def delete_consumer_design(
+        design_id: UUID,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, bool]:
+        session = _authenticate(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.delete(session.account_id, design_id)
+        return {"ok": True}
+
+    @app.get("/api/v1/me/measurements/{category}")
+    def get_consumer_measurements(category: str, request: Request) -> dict[str, object]:
+        session = _authenticate(request, container)
+        if container.consumer_measurements is None:
+            raise ApiProblem(503, "MEASUREMENTS_UNAVAILABLE", "Measurements are unavailable.")
+        profile = container.consumer_measurements.get(session.account_id, category)
+        if profile is None:
+            raise ApiProblem(
+                404,
+                "MEASUREMENT_UNAVAILABLE",
+                "No saved measurements exist for this category.",
+            )
+        return profile.json()
+
+    @app.put("/api/v1/me/measurements/{category}")
+    def save_consumer_measurements(
+        category: str,
+        body: ConsumerMeasurementBody,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_measurements is None:
+            raise ApiProblem(503, "MEASUREMENTS_UNAVAILABLE", "Measurements are unavailable.")
+        return container.consumer_measurements.save(
+            session.account_id,
+            category,
+            body.person_name,
+            body.unit,
+            body.measurements,
+        ).json()
+
+    @app.delete("/api/v1/me/measurements/{category}", status_code=202)
+    def delete_consumer_measurements(
+        category: str,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, bool]:
+        session = _authenticate(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_measurements is None:
+            raise ApiProblem(503, "MEASUREMENTS_UNAVAILABLE", "Measurements are unavailable.")
+        container.consumer_measurements.delete(session.account_id, category)
+        return {"ok": True}
+
     @app.get("/api/v1/me/home-caption")
     def home_caption(request: Request) -> dict[str, str]:
         _authenticate(request, container)
@@ -4729,8 +4856,8 @@ def create_app_from_env() -> FastAPI:
     analysis_endpoint = os.environ.get("WEARO_ANALYSIS_ENDPOINT", "")
     analysis_token = os.environ.get("WEARO_ANALYSIS_TOKEN", "")
     selected_provider = os.environ.get("WEARO_RENDER_PROVIDER", "GOOGLE_VERTEX").strip().upper()
+    openai_api_key = os.environ.get("WEARO_OPENAI_API_KEY", "")
     if selected_provider == "OPENAI":
-        openai_api_key = os.environ.get("WEARO_OPENAI_API_KEY", "")
         route_enabled = os.environ.get(
             "WEARO_OPENAI_ENABLED", "false"
         ).casefold() == "true" and bool(openai_api_key)
@@ -4815,6 +4942,7 @@ def create_app_from_env() -> FastAPI:
         profiles=profile_service,
         quota=quota_service,
         renders=PostgresRenderRuntime(engine, enforce_free_allowance=free_tryon_limit_enabled),
+        consumer_measurements=ConsumerMeasurementService(engine),
         retention=RetentionService(PostgresLifecycleStore(engine), blob_store),
         catalog=CatalogService(PostgresCatalogStore(engine)),
         business_platform=PostgresBusinessPlatform(engine),
@@ -4895,6 +5023,34 @@ def create_app_from_env() -> FastAPI:
             container.retention,
         ),
     )
+    # Design Studio is OpenAI-first during the B2C rollout. The broader render-provider
+    # toggle remains independent so try-on provider configuration can be introduced later.
+    if openai_api_key:
+        object.__setattr__(
+            container,
+            "consumer_designs",
+            ConsumerDesignService(
+                engine,
+                container.media,
+                OpenAIConsumerDesignGenerator(
+                    OpenAIImageDesignAdapter(
+                        RequestsMultipartTransport(),
+                        api_key=openai_api_key,
+                        generation_transport=RequestsJsonTransport(
+                            transport_error_code="OPENAI_TRANSPORT_ERROR"
+                        ),
+                        model=os.environ.get(
+                            "WEARO_DESIGN_MODEL",
+                            os.environ.get("WEARO_OPENAI_MODEL", "gpt-image-2"),
+                        ),
+                    )
+                ),
+                container.retention,
+                profiles=container.profiles,
+                consents=container.consents,
+                enforce_free_allowance=free_tryon_limit_enabled,
+            ),
+        )
     embedded_worker = None
     embedded_drive_worker = None
     if embedded_worker_enabled:
