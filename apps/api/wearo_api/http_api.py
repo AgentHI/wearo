@@ -518,7 +518,7 @@ class ConsumerDesignBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     category: Literal["BLOUSE", "LEHENGA"]
-    prompt: str = Field(min_length=3, max_length=2000)
+    prompt: str = Field(default="", max_length=2000)
     customization: dict[str, str] = Field(default_factory=dict, max_length=12)
     reference_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
 

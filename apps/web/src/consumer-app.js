@@ -682,8 +682,8 @@ function designsView() {
         </select>
       </label>
       <div id="design-references" class="design-reference-grid"></div>
-      <label>Describe your design
-        <textarea name="prompt" minlength="3" maxlength="2000" required placeholder="For example: a festive silk blouse with a boat neck, elbow sleeves, and antique gold embroidery"></textarea>
+      <label>Describe your design <small>(optional)</small>
+        <textarea name="prompt" maxlength="2000" placeholder="For example: a festive silk blouse with a boat neck, elbow sleeves, and antique gold embroidery"></textarea>
       </label>
       <div id="design-customization" class="profile-photo-grid"></div>
       <p id="design-presentation-note" class="field-help"></p>

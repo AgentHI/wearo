@@ -31,6 +31,13 @@ def test_blouse_prompt_preserves_a_saved_close_up_when_available() -> None:
     assert "Preserve that adult customer's visible identity" in prompt
 
 
+def test_design_prompt_is_optional_when_category_references_are_supplied() -> None:
+    prompt = compile_design_prompt("BLOUSE", "   ", {"neck": "Boat neck"})
+
+    assert "neck: Boat neck" in prompt
+    assert "Design request:" not in prompt
+
+
 def test_design_references_require_category_specific_photos() -> None:
     with pytest.raises(ConsumerDesignError, match="saree and blouse"):
         ConsumerDesignService._validate_references("BLOUSE", [uuid4()])

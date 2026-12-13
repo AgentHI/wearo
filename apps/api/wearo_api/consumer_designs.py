@@ -113,10 +113,6 @@ def compile_design_prompt(
     if category not in DESIGN_CATEGORIES:
         raise ConsumerDesignError("INVALID_DESIGN_CATEGORY", "Choose a supported apparel category.")
     clean_prompt = prompt.strip()
-    if not clean_prompt:
-        raise ConsumerDesignError(
-            "DESIGN_PROMPT_REQUIRED", "Describe the design you want to create."
-        )
     parts = [f"The product category is fixed as {category.replace('_', ' ').title()}."]
     if category == "BLOUSE":
         parts.extend(
@@ -154,7 +150,8 @@ def compile_design_prompt(
                 "panels, embroidery placement, and colour context. Return a lehenga set product image without a person.",
             ]
         )
-    parts.append(f"Design request: {clean_prompt}")
+    if clean_prompt:
+        parts.append(f"Design request: {clean_prompt}")
     if customization:
         requested = "; ".join(
             f"{key.replace('_', ' ')}: {value.strip()}"
