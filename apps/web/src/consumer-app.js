@@ -668,11 +668,11 @@ function designsView() {
     <header class="mobile-title">
       <p class="eyebrow">Your wardrobe, imagined</p>
       <h1>Design Studio</h1>
-      <p>Create a wearable design from category-specific garment photos and details. Each design uses 3 try-on credits and is kept for one year.</p>
+      <p>Create a wearable design from garment photos and details. Blouse designs use 1 credit with one photo or 2 credits with both photos; each design is kept for one year.</p>
     </header>
     <section class="consumer-card" aria-label="Design credit balance">
       <strong id="design-credit-summary">Checking your design credits…</strong>
-      <small id="design-credit-note">Each AI design uses 3 try-on credits.</small>
+      <small id="design-credit-note">Blouse designs use 1 credit with one photo or 2 credits with both photos.</small>
       <a id="design-buy-credits" class="button button--quiet" href="/app/payments" hidden>Buy try-ons</a>
     </section>
     <form id="design-form" class="consumer-card">
@@ -687,8 +687,8 @@ function designsView() {
       </label>
       <div id="design-customization" class="profile-photo-grid"></div>
       <p id="design-presentation-note" class="field-help"></p>
-      <button id="create-design" class="button button--primary button--full" type="submit" data-design-mode="STANDARD">Create design · 3 credits</button>
-      <button id="create-blouse-varieties" class="button button--quiet button--full" type="submit" data-design-mode="BLOUSE_VARIETIES">Explore all blouse varieties · 3 credits</button>
+      <button id="create-design" class="button button--primary button--full" type="submit" data-design-mode="STANDARD">Create design · 1 credit</button>
+      <button id="create-blouse-varieties" class="button button--quiet button--full" type="submit" data-design-mode="BLOUSE_VARIETIES">Explore all blouse varieties · 1 credit</button>
       <p id="design-status" class="form-status status-panel" role="status" aria-live="polite"></p>
     </form>
     <section class="design-library-section" aria-labelledby="saved-designs-title">
@@ -714,10 +714,11 @@ function attachDesignsFlow(auth) {
 
   const designConfiguration = {
     BLOUSE: {
-      references: [["Saree photo", "colour, border, and motif that your blouse should complement"], ["Blouse photo", "the blouse colour and base design to adapt"]],
+      references: [["Saree photo (optional)", "colour, border, and motif that your blouse should complement"], ["Blouse photo (optional)", "the blouse colour and base design to adapt"]],
+      minimumPhotos: 1,
       fields: ["neck", "sleeves", "embroidery"],
       placeholder: "For example: turn this into a festive blouse that complements the saree border",
-      presentationNote: "Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
+      presentationNote: "Choose either a saree photo, a blouse photo, or both. Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved full-body or close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
     },
     LEHENGA: {
       references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],
@@ -741,6 +742,41 @@ function attachDesignsFlow(auth) {
   const configuration = () => designConfiguration[category.value];
   const referenceSlots = () => configuration().references;
   const minimumPhotos = () => configuration().minimumPhotos ?? referenceSlots().length;
+  const selectedReferences = () => files
+    .map((file, index) => file ? {
+      file,
+      role: category.value === "BLOUSE" ? (index === 0 ? "SAREE" : "BLOUSE") : "SAREE",
+    } : null)
+    .filter(Boolean);
+  const creditCost = () => category.value === "BLOUSE"
+    ? Math.max(selectedReferences().length, 1)
+    : 3;
+  const creditLabel = (designMode) => {
+    const cost = creditCost();
+    const suffix = `${cost} credit${cost === 1 ? "" : "s"}`;
+    return designMode === "BLOUSE_VARIETIES"
+      ? `Explore all blouse varieties · ${suffix}`
+      : `Create design · ${suffix}`;
+  };
+  const updateCreditUi = () => {
+    const cost = creditCost();
+    const suffix = `${cost} credit${cost === 1 ? "" : "s"}`;
+    if (category.value === "BLOUSE") {
+      note.textContent = `This blouse design uses ${suffix} with ${selectedReferences().length > 1 ? "both photos" : "one photo"}.`;
+    } else {
+      note.textContent = "Lehenga designs use 3 try-on credits.";
+    }
+    submit.textContent = creditLabel("STANDARD");
+    varietyButton.textContent = creditLabel("BLOUSE_VARIETIES");
+  };
+  const updateActionAvailability = (canGenerate = false) => {
+    const hasRequiredPhotos = selectedReferences().length >= minimumPhotos();
+    const canUseAction = category.value === "BLOUSE"
+      ? hasRequiredPhotos
+      : hasRequiredPhotos && canGenerate;
+    submit.disabled = !canUseAction;
+    varietyButton.disabled = category.value !== "BLOUSE" || !canUseAction;
+  };
 
   const renderCustomization = () => {
     customizationFields.innerHTML = configuration().fields.map((field) => `
@@ -748,6 +784,8 @@ function attachDesignsFlow(auth) {
     form.elements.prompt.placeholder = configuration().placeholder;
     presentationNote.textContent = configuration().presentationNote;
     varietyButton.hidden = category.value !== "BLOUSE";
+    updateCreditUi();
+    updateActionAvailability();
   };
 
   const renderReferences = () => {
@@ -757,7 +795,7 @@ function attachDesignsFlow(auth) {
         <span class="design-reference-upload__icon" aria-hidden="true">↑</span>
         <span class="design-reference-upload__copy"><strong>${label}</strong><small>${hint}</small></span>
         <span class="design-reference-upload__action" data-design-reference-label="${index}">Choose photo</span>
-        <input type="file" data-design-reference="${index}" accept="image/jpeg,image/png,image/webp" ${minimumPhotos() ? "required" : ""} />
+        <input type="file" data-design-reference="${index}" accept="image/jpeg,image/png,image/webp" />
       </label>`).join("");
     references.querySelectorAll("[data-design-reference]").forEach((input) => {
       input.addEventListener("change", () => {
@@ -767,24 +805,26 @@ function attachDesignsFlow(auth) {
         const slot = input.closest(".design-reference-upload");
         slot.classList.toggle("is-selected", Boolean(file));
         slot.querySelector(`[data-design-reference-label="${index}"]`).textContent = file?.name || "Choose photo";
+        updateCreditUi();
+        updateActionAvailability();
+        loadAllowance();
       });
     });
   };
 
   const loadAllowance = async () => {
     try {
-      const allowance = await api("/me/design-allowance", {}, auth);
+      const count = category.value === "BLOUSE" ? Math.max(selectedReferences().length, 1) : 1;
+      const allowance = await api(`/me/design-allowance?category=${encodeURIComponent(category.value)}&reference_count=${count}`, {}, auth);
       summary.textContent = allowance.unlimited
         ? "Unlimited local testing designs"
         : `${allowance.available_credits} try-on credit${allowance.available_credits === 1 ? "" : "s"} available`;
       note.textContent = allowance.notice;
       buyCredits.hidden = Boolean(allowance.can_generate);
-      submit.disabled = !allowance.can_generate;
-      varietyButton.disabled = !allowance.can_generate;
+      updateActionAvailability(allowance.can_generate);
     } catch (error) {
       setStatus(status, error.message, "error");
-      submit.disabled = true;
-      varietyButton.disabled = true;
+      updateActionAvailability();
     }
   };
 
@@ -805,6 +845,7 @@ function attachDesignsFlow(auth) {
   category.addEventListener("change", () => {
     renderReferences();
     renderCustomization();
+    loadAllowance();
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -812,9 +853,11 @@ function attachDesignsFlow(auth) {
       ? "BLOUSE_VARIETIES"
       : "STANDARD";
     const actionButton = designMode === "BLOUSE_VARIETIES" ? varietyButton : submit;
-    const selectedFiles = files.filter(Boolean);
-    if (!form.reportValidity() || selectedFiles.length < minimumPhotos()) {
-      setStatus(status, "Upload every required design photo before creating your design.", "error");
+    const selected = selectedReferences();
+    if (!form.reportValidity() || selected.length < minimumPhotos()) {
+      setStatus(status, category.value === "BLOUSE"
+        ? "Choose a saree photo, a blouse photo, or both before creating your design."
+        : "Upload every required design photo before creating your design.", "error");
       return;
     }
     submit.disabled = true;
@@ -823,11 +866,11 @@ function attachDesignsFlow(auth) {
       actionButton,
       true,
       designMode === "BLOUSE_VARIETIES" ? "Creating varieties…" : "Creating design…",
-      designMode === "BLOUSE_VARIETIES" ? "Explore all blouse varieties · 3 credits" : "Create design · 3 credits",
+      creditLabel(designMode),
     );
     setStatus(status, "Uploading your private design photos…");
     try {
-      const uploaded = await Promise.all(selectedFiles.map((file) => upload("DESIGN_REFERENCE", file, auth)));
+      const uploaded = await Promise.all(selected.map(({ file }) => upload("DESIGN_REFERENCE", file, auth)));
       const customization = designMode === "BLOUSE_VARIETIES"
         ? {}
         : Object.fromEntries(
@@ -842,6 +885,7 @@ function attachDesignsFlow(auth) {
           prompt: designMode === "BLOUSE_VARIETIES" ? "" : form.elements.prompt.value.trim(),
           customization,
           reference_asset_ids: uploaded.map((asset) => asset.asset_id),
+          reference_roles: selected.map(({ role }) => role),
         }),
       }, auth);
       setStatus(status, "Your design is ready and saved for one year.", "success");
@@ -859,7 +903,7 @@ function attachDesignsFlow(auth) {
         actionButton,
         false,
         designMode === "BLOUSE_VARIETIES" ? "Creating varieties…" : "Creating design…",
-        designMode === "BLOUSE_VARIETIES" ? "Explore all blouse varieties · 3 credits" : "Create design · 3 credits",
+        creditLabel(designMode),
       );
       await loadAllowance();
     }

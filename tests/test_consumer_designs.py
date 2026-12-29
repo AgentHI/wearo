@@ -1,9 +1,11 @@
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from apps.api.wearo_api.consumer_designs import (
+    DESIGN_CREDIT_COST,
     ConsumerDesignError,
     ConsumerDesignService,
     compile_design_prompt,
@@ -26,11 +28,56 @@ def test_blouse_prompt_uses_saree_and_blouse_photos() -> None:
 
 def test_blouse_prompt_preserves_a_saved_close_up_when_available() -> None:
     prompt = compile_design_prompt(
-        "BLOUSE", "A festive wedding blouse", {}, use_saved_close_up=True
+        "BLOUSE", "A festive wedding blouse", {}, use_saved_person_photo=True
     )
 
-    assert "saved customer close-up photo" in prompt
+    assert "saved customer profile photo" in prompt
     assert "Preserve that adult customer's visible identity" in prompt
+
+
+def test_blouse_design_uses_saved_full_body_when_close_up_is_missing() -> None:
+    account_id = uuid4()
+    principal_id = uuid4()
+    asset_id = uuid4()
+
+    class Profiles:
+        def require(self, requested_account_id: object) -> object:
+            assert requested_account_id == account_id
+            return SimpleNamespace(
+                principal_id=principal_id,
+                images=(SimpleNamespace(asset_id=asset_id, photo_type="FULL_BODY"),),
+            )
+
+    class Consents:
+        def require_current(self, **_: object) -> None:
+            return None
+
+    class Media:
+        def read_owned(
+            self, requested_asset_id: object, requested_account_id: object
+        ) -> tuple[bytes, str]:
+            assert requested_asset_id == asset_id
+            assert requested_account_id == account_id
+            return b"full-body", "image/jpeg"
+
+    service = ConsumerDesignService.__new__(ConsumerDesignService)
+    service.profiles = Profiles()
+    service.consents = Consents()
+    service.media = Media()
+
+    assert service._saved_person_reference(
+        account_id=account_id, principal_id=principal_id, category="BLOUSE"
+    ) == ("customer-profile-photo", b"full-body", "image/jpeg")
+
+
+def test_blouse_prompt_updates_to_the_uploaded_reference_role() -> None:
+    saree_prompt = compile_design_prompt("BLOUSE", "", {}, reference_roles=["SAREE"])
+    blouse_prompt = compile_design_prompt("BLOUSE", "", {}, reference_roles=["BLOUSE"])
+
+    assert "A saree photo is supplied as a reference" in saree_prompt
+    assert "A blouse photo is supplied as a reference" in blouse_prompt
+    assert "The saree and blouse photos are supplied as references" not in saree_prompt
+    assert "The saree and blouse photos are supplied as references" not in blouse_prompt
 
 
 def test_blouse_varieties_prompt_is_a_larger_named_six_design_board() -> None:
@@ -63,8 +110,10 @@ def test_design_prompt_is_optional_when_category_references_are_supplied() -> No
 
 
 def test_design_references_require_category_specific_photos() -> None:
-    with pytest.raises(ConsumerDesignError, match="saree and blouse"):
-        ConsumerDesignService._validate_references("BLOUSE", [uuid4()])
+    ConsumerDesignService._validate_references("BLOUSE", [uuid4()])
+    ConsumerDesignService._validate_references("BLOUSE", [uuid4(), uuid4()])
+    with pytest.raises(ConsumerDesignError, match="saree or blouse"):
+        ConsumerDesignService._validate_references("BLOUSE", [])
     with pytest.raises(ConsumerDesignError, match="lehenga inspiration"):
         ConsumerDesignService._validate_references("LEHENGA", [uuid4(), uuid4()])
     ConsumerDesignService._validate_references("LEHENGA", [])
@@ -77,7 +126,16 @@ def test_saree_is_not_a_supported_design_category() -> None:
 
 def test_blouse_reference_validation_allows_one_photo_for_both_roles() -> None:
     asset = uuid4()
-    ConsumerDesignService._validate_references("BLOUSE", [asset, asset])
+    assert ConsumerDesignService._validate_references("BLOUSE", [asset], ["BLOUSE"]) == ["BLOUSE"]
+    assert ConsumerDesignService._validate_references(
+        "BLOUSE", [asset, asset], ["SAREE", "BLOUSE"]
+    ) == ["SAREE", "BLOUSE"]
+
+
+def test_blouse_credit_cost_matches_reference_count() -> None:
+    assert ConsumerDesignService._credit_cost("BLOUSE", 1) == 1
+    assert ConsumerDesignService._credit_cost("BLOUSE", 2) == 2
+    assert ConsumerDesignService._credit_cost("LEHENGA", 1) == DESIGN_CREDIT_COST
 
 
 def test_design_migration_declares_one_year_assets_and_private_ownership() -> None:
@@ -91,13 +149,24 @@ def test_design_migration_declares_one_year_assets_and_private_ownership() -> No
     assert "expires_at" in migration
 
 
-def test_consumer_shell_wires_the_design_route_and_three_credit_notice() -> None:
+def test_design_credit_migration_allows_variable_credit_amounts() -> None:
+    migration = Path(
+        "apps/api/migrations/versions/20261229_0114_consumer_design_variable_credits.py"
+    ).read_text()
+
+    assert "free_credits_used + paid_credits_used BETWEEN 0 AND 3" in migration
+    assert "free_credits_used + paid_credits_used IN (0,3)" in migration
+
+
+def test_consumer_shell_wires_the_design_route_and_dynamic_blouse_credit_notice() -> None:
     source = Path("apps/web/src/consumer-app.js").read_text()
 
     assert 'pathname.startsWith("/app/designs")' in source
-    assert '"/me/design-allowance"' in source
-    assert "Create design · 3 credits" in source
-    assert "Explore all blouse varieties · 3 credits" in source
+    assert "/me/design-allowance?category=" in source
+    assert "Blouse designs use 1 credit with one photo or 2 credits with both photos" in source
+    assert 'const creditCost = () => category.value === "BLOUSE"' in source
+    assert "const canUseAction = category.value === \"BLOUSE\"" in source
+    assert "reference_roles: selected.map(({ role }) => role)" in source
     assert 'design_mode: designMode' in source
     assert "Saree photo" in source and "Lehenga photo" in source
     assert "lehenga_colour" in source and "dupatta_colour" in source

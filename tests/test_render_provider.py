@@ -240,6 +240,21 @@ def test_openai_design_request_preserves_three_ordered_reference_inputs() -> Non
     assert result.image == b"openai-result"
 
 
+def test_openai_design_accepts_current_image_model() -> None:
+    transport = MultipartTransport([openai_success()])
+    adapter = OpenAIImageDesignAdapter(
+        transport, api_key="secret-key", model="gpt-image-2.6-sunburst"
+    )
+
+    adapter.generate(
+        prompt="Create a detailed saree design.",
+        references=[("saree", b"saree", "image/jpeg")],
+        safety_identifier="stable-user-hash",
+    )
+
+    assert transport.calls[0][1]["model"] == "gpt-image-2.6-sunburst"
+
+
 def test_openai_design_can_generate_from_text_without_a_reference_photo() -> None:
     generation_transport = Transport([openai_success()])
     adapter = OpenAIImageDesignAdapter(
@@ -256,7 +271,7 @@ def test_openai_design_can_generate_from_text_without_a_reference_photo() -> Non
 
     url, payload, headers, timeout = generation_transport.calls[0]
     assert url == "https://api.openai.com/v1/images/generations"
-    assert payload["model"] == "gpt-image-2" and payload["quality"] == "high"
+    assert payload["model"] == "gpt-image-2.6-sunburst" and payload["quality"] == "high"
     assert payload["size"] == "1024x1024"
     assert payload["safety_identifier"] == "stable-user-hash"
     assert headers["Authorization"] == "Bearer secret-key" and timeout == 180

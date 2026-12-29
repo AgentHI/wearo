@@ -385,6 +385,8 @@ class VertexTryOnAdapter:
 
 OPENAI_IMAGE_MODELS = frozenset(
     {
+        "gpt-image-2.6-sunburst",
+        "gpt-image-2.6-flare",
         "gpt-image-2.5-sunburst",
         "gpt-image-2.5-sunburst-2026-09-08",
         "gpt-image-2.5-flare",
@@ -535,15 +537,17 @@ class OpenAIImageEditAdapter:
             raw_error = response.body.get("error")
             error_type = raw_error.get("type") if isinstance(raw_error, dict) else None
             error_code = raw_error.get("code") if isinstance(raw_error, dict) else None
+            error_message = raw_error.get("message") if isinstance(raw_error, dict) else None
             logger.warning(
                 "OpenAI image edit failed model=%s status=%d request_id=%s "
-                "error_type=%s error_code=%s retryable=%s attempt=%d streaming=%s "
+                "error_type=%s error_code=%s error_message=%s retryable=%s attempt=%d streaming=%s "
                 "response_headers_ms=%s total_ms=%d final_status=%s",
                 self.model,
                 response.status,
                 response.headers.get("x-request-id"),
                 error_type,
                 error_code,
+                error_message,
                 retryable,
                 attempt,
                 self.streaming,
@@ -638,7 +642,7 @@ class OpenAIImageDesignAdapter:
         *,
         api_key: str,
         generation_transport: HttpTransport | None = None,
-        model: str = "gpt-image-2",
+        model: str = "gpt-image-2.6-sunburst",
         connect_timeout_seconds: int = 15,
         read_timeout_seconds: int = 180,
     ) -> None:

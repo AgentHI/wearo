@@ -522,6 +522,7 @@ class ConsumerDesignBody(BaseModel):
     prompt: str = Field(default="", max_length=2000)
     customization: dict[str, str] = Field(default_factory=dict, max_length=12)
     reference_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
+    reference_roles: list[Literal["SAREE", "BLOUSE"]] = Field(default_factory=list, max_length=2)
 
 
 class ConsumerMeasurementBody(BaseModel):
@@ -4486,11 +4487,17 @@ def create_app(
         return {"ok": True}
 
     @app.get("/api/v1/me/design-allowance")
-    def design_allowance(request: Request) -> dict[str, object]:
+    def design_allowance(
+        request: Request,
+        category: Annotated[Literal["BLOUSE", "LEHENGA"] | None, Query()] = None,
+        reference_count: Annotated[int | None, Query(ge=0, le=2)] = None,
+    ) -> dict[str, object]:
         session = _authenticate(request, container)
         if container.consumer_designs is None:
             raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
-        return container.consumer_designs.allowance(session.account_id).json()
+        return container.consumer_designs.allowance(
+            session.account_id, category=category, reference_count=reference_count
+        ).json()
 
     @app.get("/api/v1/me/designs")
     def list_consumer_designs(
@@ -4521,6 +4528,7 @@ def create_app(
             prompt=body.prompt,
             customization=body.customization,
             reference_asset_ids=body.reference_asset_ids,
+            reference_roles=body.reference_roles or None,
             idempotency_key=idempotency_key,
         )
 
@@ -5043,7 +5051,7 @@ def create_app_from_env() -> FastAPI:
                         ),
                         model=os.environ.get(
                             "WEARO_DESIGN_MODEL",
-                            os.environ.get("WEARO_OPENAI_MODEL", "gpt-image-2"),
+                            os.environ.get("WEARO_OPENAI_MODEL", "gpt-image-2.6-sunburst"),
                         ),
                     )
                 ),

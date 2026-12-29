@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol
@@ -16,8 +17,11 @@ from .media_runtime import PostgresMediaRuntime
 from .render_provider import OpenAIImageDesignAdapter, ProviderError, RenderResponse
 from .retention import LifecycleError, RetentionService
 
+logger = logging.getLogger(__name__)
+
 DesignCategory = Literal["BLOUSE", "LEHENGA"]
 DesignMode = Literal["STANDARD", "BLOUSE_VARIETIES"]
+DesignReferenceRole = Literal["SAREE", "BLOUSE"]
 DESIGN_CATEGORIES: tuple[DesignCategory, ...] = (
     "BLOUSE",
     "LEHENGA",
@@ -42,10 +46,11 @@ class DesignAllowance:
 
     @property
     def notice(self) -> str:
+        credit_word = "credit" if self.required_credits == 1 else "credits"
         return (
-            "Each AI design uses 3 try-on credits."
+            f"This design uses {self.required_credits} try-on {credit_word}."
             if self.can_generate
-            else "AI design needs 3 try-on credits. Buy more try-ons to continue."
+            else f"This design needs {self.required_credits} try-on {credit_word}. Buy more try-ons to continue."
         )
 
     def json(self) -> dict[str, object]:
@@ -115,7 +120,8 @@ def compile_design_prompt(
     customization: dict[str, str],
     *,
     design_mode: DesignMode = "STANDARD",
-    use_saved_close_up: bool = False,
+    use_saved_person_photo: bool = False,
+    reference_roles: list[DesignReferenceRole] | tuple[DesignReferenceRole, ...] | None = None,
 ) -> str:
     if category not in DESIGN_CATEGORIES:
         raise ConsumerDesignError("INVALID_DESIGN_CATEGORY", "Choose a supported apparel category.")
@@ -128,14 +134,34 @@ def compile_design_prompt(
     # Variety exploration is deliberately independent of the optional brief and controls.
     clean_prompt = "" if design_mode == "BLOUSE_VARIETIES" else prompt.strip()
     effective_customization = {} if design_mode == "BLOUSE_VARIETIES" else customization
+    blouse_reference_roles = tuple(reference_roles or ("SAREE", "BLOUSE"))
+    if blouse_reference_roles == ("SAREE",):
+        blouse_reference_description = "supplied saree reference"
+        blouse_reference_context = (
+            "A saree photo is supplied as a reference. Use it for colour, border, and motif context "
+            "while creating a blouse that complements it."
+        )
+    elif blouse_reference_roles == ("BLOUSE",):
+        blouse_reference_description = "supplied blouse reference"
+        blouse_reference_context = (
+            "A blouse photo is supplied as a reference. Use it for the base construction while creating "
+            "a finished blouse with the requested changes."
+        )
+    else:
+        blouse_reference_description = "supplied saree and blouse references"
+        blouse_reference_context = (
+            "The saree and blouse photos are supplied as references. Use the saree photo for colour, "
+            "border, and motif context; use the blouse photo for its base construction. Create one blouse "
+            "that complements the saree while applying the requested blouse changes."
+        )
     parts = [f"The product category is fixed as {category.replace('_', ' ').title()}."]
     if category == "BLOUSE":
         if design_mode == "BLOUSE_VARIETIES":
             parts.extend(
                 [
                     "Create exactly one large landscape Indian blouse lookbook board in a 3 by 2 grid of six generous photographic design tiles, with elegant warm-neutral gutters.",
-                    "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references across every tile.",
-                    "Show six distinct, wearable blouse variations that all complement the same supplied saree and blouse context. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back.",
+                    f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description} across every tile.",
+                    f"Show six distinct, wearable blouse variations that all complement the same {blouse_reference_description}. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back.",
                     "Make the captions clearly legible, correctly paired with their tile, and limited to the specified name and detail line. Each tile should prominently show the requested blouse design; use a front three-quarter view and include a small, clear back or sleeve-detail inset when it helps show the construction.",
                     "Use a polished warm-studio fashion-photo look. Keep the same adult woman, saree context, and blouse material palette consistent throughout the board. Do not add other designs, extra people, logos, watermarks, or unrelated text.",
                 ]
@@ -144,19 +170,15 @@ def compile_design_prompt(
             parts.extend(
                 [
                     "Create exactly one square Indian blouse design board: one output image divided into a clean 2 by 2 grid of four photographic sub-images, with thin warm-neutral gutters and no text.",
-                    "Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the supplied saree and blouse references.",
+                    f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description}.",
                     "Every sub-image must show exactly the same completed blouse worn with a complementary saree: top-left is a waist-up front three-quarter view; top-right is a clear back view showing the closure and back-neck design; bottom-left is a side view showing the sleeve and fit; bottom-right is a close-up of the neckline, sleeve cuff, embroidery, or other construction detail.",
                     "Use a polished warm-studio fashion-photo style. Do not create different blouse alternatives, a mood board, captions, labels, a brand logo, watermark, or extra people.",
                 ]
             )
-        parts.append(
-            "The saree and blouse photos are supplied as references. Use the saree photo for colour, "
-            "border, and motif context; use the blouse photo for its base construction. Create one blouse "
-            "that complements the saree while applying the requested blouse changes."
-        )
-        if use_saved_close_up:
+        parts.append(blouse_reference_context)
+        if use_saved_person_photo:
             parts.append(
-                "A saved customer close-up photo is also supplied. Preserve that adult customer's visible "
+                "A saved customer profile photo is also supplied. Preserve that adult customer's visible "
                 "identity, facial features, hair, skin tone, and expression. Use it only as the person in "
                 "each design-board photo where her face is visible; do not transfer styling or accessories "
                 "from the garment references."
@@ -212,9 +234,17 @@ class ConsumerDesignService:
         self.consents = consents
         self.enforce_free_allowance = enforce_free_allowance
 
-    def allowance(self, account_id: UUID, *, now: datetime | None = None) -> DesignAllowance:
+    def allowance(
+        self,
+        account_id: UUID,
+        *,
+        category: DesignCategory | None = None,
+        reference_count: int | None = None,
+        now: datetime | None = None,
+    ) -> DesignAllowance:
+        required_credits = self._credit_cost(category, reference_count)
         if not self.enforce_free_allowance:
-            return DesignAllowance(DESIGN_CREDIT_COST, None, None, None, True, True)
+            return DesignAllowance(required_credits, None, None, None, True, True)
         current = now or datetime.now(UTC)
         with self.engine.connect() as connection:
             grant = (
@@ -259,7 +289,7 @@ class ConsumerDesignService:
         )
         available = free + paid
         return DesignAllowance(
-            DESIGN_CREDIT_COST, available, free, paid, available >= DESIGN_CREDIT_COST, False
+            required_credits, available, free, paid, available >= required_credits, False
         )
 
     def create(
@@ -273,6 +303,7 @@ class ConsumerDesignService:
         reference_asset_ids: list[UUID],
         idempotency_key: str,
         design_mode: DesignMode = "STANDARD",
+        reference_roles: list[DesignReferenceRole] | None = None,
     ) -> dict[str, object]:
         if design_mode == "BLOUSE_VARIETIES":
             prompt = ""
@@ -283,8 +314,11 @@ class ConsumerDesignService:
                 "INVALID_IDEMPOTENCY_KEY", "A valid design request key is required."
             )
         compile_design_prompt(category, prompt, customization, design_mode=design_mode)
-        self._validate_references(category, reference_asset_ids)
-        early_allowance = self.allowance(account_id)
+        roles = self._validate_references(category, reference_asset_ids, reference_roles)
+        credit_cost = self._credit_cost(category, len(reference_asset_ids))
+        early_allowance = self.allowance(
+            account_id, category=category, reference_count=len(reference_asset_ids)
+        )
         if not early_allowance.can_generate:
             raise ConsumerDesignError("DESIGN_CREDITS_REQUIRED", early_allowance.notice)
 
@@ -326,24 +360,25 @@ class ConsumerDesignService:
         stored_asset_id: UUID | None = None
         try:
             labels = {
-                "BLOUSE": ("saree", "blouse"),
+                "BLOUSE": tuple(role.lower() for role in roles),
                 "LEHENGA": ("lehenga",),
             }[category]
             references = [
                 (label, *self.media.read_owned(asset_id, account_id))
                 for label, asset_id in zip(labels, reference_asset_ids, strict=True)
             ]
-            close_up_reference = self._saved_close_up_reference(
+            person_reference = self._saved_person_reference(
                 account_id=account_id, principal_id=principal_id, category=category
             )
-            if close_up_reference is not None:
-                references.insert(0, close_up_reference)
+            if person_reference is not None:
+                references.insert(0, person_reference)
             compiled_prompt = compile_design_prompt(
                 category,
                 prompt,
                 customization,
                 design_mode=design_mode,
-                use_saved_close_up=close_up_reference is not None,
+                use_saved_person_photo=person_reference is not None,
+                reference_roles=roles if category == "BLOUSE" else None,
             )
             safety_identifier = hashlib.sha256(str(account_id).encode()).hexdigest()
             generated = self.generator.generate(
@@ -362,6 +397,7 @@ class ConsumerDesignService:
                     account_id=account_id,
                     principal_id=principal_id,
                     design_id=design_id,
+                    credit_cost=credit_cost,
                 )
                 row = (
                     connection.execute(
@@ -396,42 +432,56 @@ class ConsumerDesignService:
             self._mark_failed(design_id, account_id, error.code)
             raise
         except ProviderError as error:
+            logger.warning(
+                "Consumer design provider failed design_id=%s provider_code=%s",
+                design_id,
+                error.code,
+            )
             self._request_asset_deletion(stored_asset_id, account_id)
             self._mark_failed(design_id, account_id, error.code)
             raise ConsumerDesignError(
                 "DESIGN_GENERATION_FAILED", "The design could not be created. Try again."
             ) from None
         except Exception:
+            logger.exception("Consumer design failed unexpectedly design_id=%s", design_id)
             self._request_asset_deletion(stored_asset_id, account_id)
             self._mark_failed(design_id, account_id, "DESIGN_GENERATION_FAILED")
             raise ConsumerDesignError(
                 "DESIGN_GENERATION_FAILED", "The design could not be created. Try again."
             ) from None
 
-    def _saved_close_up_reference(
+    def _saved_person_reference(
         self,
         *,
         account_id: UUID,
         principal_id: UUID,
         category: DesignCategory,
     ) -> tuple[str, bytes, str] | None:
-        """Return the consented close-up only for a blouse presentation, never as a saved design input."""
+        """Return a consented profile photo for a blouse presentation."""
         if category != "BLOUSE" or self.profiles is None or self.consents is None:
             return None
         try:
             profile = self.profiles.require(account_id)
             if profile.principal_id != principal_id:
                 return None
-            close_up = next((image for image in profile.images if image.photo_type == "CLOSE_UP"), None)
-            if close_up is None:
+            person_photo = next(
+                (
+                    image
+                    for photo_type in ("CLOSE_UP", "FULL_BODY")
+                    for image in profile.images
+                    if image.photo_type == photo_type
+                ),
+                None,
+            )
+            if person_photo is None:
                 return None
             self.consents.require_current(
                 account_id=account_id,
                 actor_principal_id=principal_id,
-                asset_id=close_up.asset_id,
+                asset_id=person_photo.asset_id,
                 purpose="TRY_ON",
             )
-            return ("customer-close-up", *self.media.read_owned(close_up.asset_id, account_id))
+            return ("customer-profile-photo", *self.media.read_owned(person_photo.asset_id, account_id))
         except (ProfileError, ConsentError):
             return None
 
@@ -501,21 +551,33 @@ class ConsumerDesignService:
                 self._request_asset_deletion(asset_id, account_id)
 
     @staticmethod
-    def _validate_references(category: DesignCategory, asset_ids: list[UUID]) -> None:
-        # Media storage de-duplicates an identical upload. A single photograph can legitimately
-        # show both the saree and blouse, so BLOUSE may use that same stored asset for both roles.
+    def _validate_references(
+        category: DesignCategory,
+        asset_ids: list[UUID],
+        reference_roles: list[DesignReferenceRole] | None = None,
+    ) -> list[DesignReferenceRole]:
         if category == "LEHENGA" and len(asset_ids) <= 1:
-            return
-        expected_references = {"BLOUSE": 2, "LEHENGA": 1}[category]
+            return ["SAREE"] if asset_ids else []
+        if category == "BLOUSE" and len(asset_ids) in {1, 2}:
+            roles = list(reference_roles or (["SAREE", "BLOUSE"][: len(asset_ids)]))
+            if len(roles) == len(asset_ids) and (
+                len(roles) == 1 or set(roles) == {"SAREE", "BLOUSE"}
+            ):
+                return roles
+        expected_references = 1
         if len(asset_ids) != expected_references:
             description = {
-                "BLOUSE": "the saree and blouse photos",
+                "BLOUSE": "at least one saree or blouse photo, and optionally both",
                 "LEHENGA": "at most one lehenga inspiration photo, or use the colour choices without a photo",
             }[category]
             raise ConsumerDesignError(
                 f"{category}_REFERENCES_REQUIRED",
                 f"Upload {description} to create this design.",
             )
+        raise ConsumerDesignError(
+            f"{category}_REFERENCES_REQUIRED",
+            "Choose a saree photo, a blouse photo, or both to create this design.",
+        )
 
     def _consume_credits(
         self,
@@ -524,6 +586,7 @@ class ConsumerDesignService:
         account_id: UUID,
         principal_id: UUID,
         design_id: UUID,
+        credit_cost: int,
     ) -> tuple[int, int, int]:
         if not self.enforce_free_allowance:
             return 0, 0, 0
@@ -546,10 +609,10 @@ class ConsumerDesignService:
             .one()
         )
         free = min(
-            DESIGN_CREDIT_COST,
+            credit_cost,
             max(int(grant["grant_limit"]) - int(grant["successful_generations"]), 0),
         )
-        paid = DESIGN_CREDIT_COST - free
+        paid = credit_cost - free
         price = (
             connection.execute(  # type: ignore[attr-defined]
                 text(
@@ -566,7 +629,7 @@ class ConsumerDesignService:
             if price is None:
                 raise ConsumerDesignError(
                     "DESIGN_CREDITS_REQUIRED",
-                    "AI design needs 3 try-on credits. Buy more try-ons to continue.",
+                    f"This design needs {credit_cost} try-on credit{'s' if credit_cost != 1 else ''}. Buy more try-ons to continue.",
                 )
             buckets = (
                 connection.execute(  # type: ignore[attr-defined]
@@ -618,7 +681,7 @@ class ConsumerDesignService:
             if remaining:
                 raise ConsumerDesignError(
                     "DESIGN_CREDITS_REQUIRED",
-                    "AI design needs 3 try-on credits. Buy more try-ons to continue.",
+                    f"This design needs {credit_cost} try-on credit{'s' if credit_cost != 1 else ''}. Buy more try-ons to continue.",
                 )
         if free:
             connection.execute(  # type: ignore[attr-defined]
@@ -652,19 +715,26 @@ class ConsumerDesignService:
     @staticmethod
     def _json(row: object) -> dict[str, object]:
         value = dict(row)  # type: ignore[arg-type]
+        reference_asset_ids = value["reference_asset_ids"] or []
         return {
             "design_id": value["design_id"],
             "category": value["category"],
             "prompt": value["prompt"],
             "customization": value["customization"] or {},
-            "reference_asset_ids": value["reference_asset_ids"] or [],
+            "reference_asset_ids": reference_asset_ids,
             "result_asset_id": value["result_asset_id"],
             "status": value["status"],
             "failure_code": value["failure_code"],
             "created_at": value["created_at"],
             "updated_at": value["updated_at"],
             "expires_at": value["expires_at"],
-            "credit_cost": DESIGN_CREDIT_COST,
+            "credit_cost": ConsumerDesignService._credit_cost(value["category"], len(reference_asset_ids)),
             "free_credits_used": value["free_credits_used"],
             "paid_credits_used": value["paid_credits_used"],
         }
+
+    @staticmethod
+    def _credit_cost(category: DesignCategory | None, reference_count: int | None) -> int:
+        if category == "BLOUSE" and reference_count in {1, 2}:
+            return reference_count
+        return DESIGN_CREDIT_COST
