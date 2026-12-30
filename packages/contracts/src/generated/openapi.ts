@@ -1336,6 +1336,11 @@ export interface components {
             item_asset_id?: string;
             /** Format: uuid */
             item_asset_ids?: string[];
+            /** @enum {string} */
+            gender?: "male" | "female" | null;
+            /** @enum {string} */
+            tryon_type?: "SINGLE_GARMENT" | "SAREE_OUTFIT" | "TOP_BOTTOM" | "SHIRT_PANTS" | "KURTA_BOTTOM" | "JACKET_TROUSERS" | "DRESS" | "JEWELLERY";
+            item_roles?: string[];
             /** Format: uuid */
             person_asset_id: string;
             /** Format: uuid */
@@ -1367,6 +1372,12 @@ export interface components {
             source_item_id?: string;
             /** Format: uuid */
             result_asset_id?: string | null;
+            /** @enum {string} */
+            gender?: "male" | "female" | null;
+            tryon_type?: string | null;
+            /** Format: uuid */
+            item_asset_ids?: string[];
+            item_roles?: string[];
             /** Format: date-time */
             created_at?: string;
             status_url?: string;
@@ -1385,6 +1396,14 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at: string;
+            /** Format: uuid */
+            person_asset_id?: string | null;
+            /** @enum {string} */
+            gender?: "male" | "female" | null;
+            tryon_type?: string;
+            /** Format: uuid */
+            item_asset_ids?: string[];
+            item_roles?: string[];
         };
         RenderQueueItem: {
             /** Format: uuid */

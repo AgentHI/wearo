@@ -588,7 +588,9 @@ class PostgresQuoteStore:
                             person_category,
                             age_range,
                             estimated_age,
-                            route_candidates
+                            route_candidates,
+                            tryon_gender,
+                            tryon_type
                         )
                     SELECT
                         :quote,
@@ -609,7 +611,9 @@ class PostgresQuoteStore:
                         :person_category,
                         :age_range,
                         :estimated_age,
-                        CAST(:route_candidates AS jsonb)
+                        CAST(:route_candidates AS jsonb),
+                        :tryon_gender,
+                        :tryon_type
                     FROM person_profiles AS profile
                     WHERE profile.profile_id = :profile
                       AND profile.account_id = :account
@@ -646,6 +650,8 @@ class PostgresQuoteStore:
                     "person_category": quote.person_category,
                     "age_range": quote.age_range,
                     "estimated_age": quote.estimated_age,
+                    "tryon_gender": quote.tryon_gender,
+                    "tryon_type": quote.tryon_type,
                     "route_candidates": json.dumps(
                         [
                             {
@@ -670,15 +676,17 @@ class PostgresQuoteStore:
                     "principal": quote.principal_id,
                 },
             )
-            for ordinal, item_asset_id in enumerate(
-                quote.item_asset_ids or (quote.item_asset_id,), start=1
-            ):
+            quote_items = quote.item_asset_ids or (quote.item_asset_id,)
+            item_roles = quote.item_roles
+            if len(item_roles) != len(quote_items):
+                item_roles = ("main",) * len(quote_items)
+            for ordinal, item_asset_id in enumerate(quote_items, start=1):
                 connection.execute(
                     text(
                         """
                         INSERT INTO render_quote_items
-                            (quote_id, account_id, item_asset_id, ordinal)
-                        VALUES (:quote, :account, :item_asset, :ordinal)
+                            (quote_id, account_id, item_asset_id, ordinal, role)
+                        VALUES (:quote, :account, :item_asset, :ordinal, :role)
                         """
                     ),
                     {
@@ -686,6 +694,7 @@ class PostgresQuoteStore:
                         "account": quote.account_id,
                         "item_asset": item_asset_id,
                         "ordinal": ordinal,
+                        "role": item_roles[ordinal - 1],
                     },
                 )
 

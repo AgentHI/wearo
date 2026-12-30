@@ -3100,7 +3100,7 @@ paths:
     post:
       tags:
       - Rendering
-      summary: Quote approved single photo try-on
+      summary: Quote an approved try-on with explicit clothing slots
       operationId: post__quotes
       responses:
         '200':
@@ -4423,6 +4423,17 @@ components:
           items:
             type: string
             format: uuid
+        gender:
+          type: [string, 'null']
+          enum: [male, female, null]
+        tryon_type:
+          type: string
+          enum: [SINGLE_GARMENT, SAREE_OUTFIT, TOP_BOTTOM, SHIRT_PANTS, KURTA_BOTTOM, JACKET_TROUSERS, DRESS, JEWELLERY]
+        item_roles:
+          type: array
+          maxItems: 3
+          items:
+            type: string
         person_asset_id:
           type: string
           format: uuid
@@ -4498,6 +4509,20 @@ components:
         result_asset_id:
           type: [string, 'null']
           format: uuid
+        gender:
+          type: [string, 'null']
+          enum: [male, female, null]
+        tryon_type:
+          type: [string, 'null']
+        item_asset_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        item_roles:
+          type: array
+          items:
+            type: string
         created_at:
           type: string
           format: date-time
@@ -4534,6 +4559,23 @@ components:
         expires_at:
           type: string
           format: date-time
+        person_asset_id:
+          type: [string, 'null']
+          format: uuid
+        gender:
+          type: [string, 'null']
+          enum: [male, female, null]
+        tryon_type:
+          type: string
+        item_asset_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        item_roles:
+          type: array
+          items:
+            type: string
       required:
       - result_id
       - render_id

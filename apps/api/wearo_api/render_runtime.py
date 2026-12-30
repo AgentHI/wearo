@@ -46,6 +46,9 @@ class DurableRenderJob:
     created_at: datetime | None = None
     updated_at: datetime | None = None
     item_asset_ids: tuple[UUID, ...] = ()
+    tryon_gender: str | None = None
+    tryon_type: str | None = None
+    item_roles: tuple[str, ...] = ()
 
     @property
     def ordered_routes(self) -> tuple[ModelRoute, ...]:
@@ -69,6 +72,11 @@ class RenderGalleryItem:
     result_asset_id: UUID
     created_at: datetime
     expires_at: datetime
+    person_asset_id: UUID | None = None
+    tryon_gender: str | None = None
+    tryon_type: str = "SINGLE_GARMENT"
+    item_asset_ids: tuple[UUID, ...] = ()
+    item_roles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -151,6 +159,12 @@ def _job_from_row(row: RowMapping) -> DurableRenderJob:
     item_asset_ids = tuple(UUID(str(item)) for item in raw_items if item)
     if not item_asset_ids and row.get("item_asset_id") is not None:
         item_asset_ids = (row["item_asset_id"],)
+    raw_roles = row.get("item_roles") or []
+    if isinstance(raw_roles, str):
+        raw_roles = json.loads(raw_roles)
+    item_roles = tuple(str(role) for role in raw_roles if role)
+    if not item_roles:
+        item_roles = ("main",) * len(item_asset_ids)
     return DurableRenderJob(
         job_id=row["job_id"],
         quote_id=row["quote_id"],
@@ -160,6 +174,9 @@ def _job_from_row(row: RowMapping) -> DurableRenderJob:
         person_asset_id=row["person_asset_id"],
         item_asset_id=row["item_asset_id"],
         item_asset_ids=item_asset_ids,
+        tryon_gender=row.get("tryon_gender"),
+        tryon_type=row.get("tryon_type") or "SINGLE_GARMENT",
+        item_roles=item_roles,
         result_asset_id=row["result_asset_id"],
         error_code=row["error_code"],
         provider_request_id=row["provider_request_id"],
@@ -191,6 +208,14 @@ JOB_SELECT = """
             ),
             json_build_array(q.item_asset_id)
         ) AS item_asset_ids,
+        COALESCE(
+            (
+                SELECT json_agg(items.role ORDER BY items.ordinal)
+                FROM render_quote_items AS items
+                WHERE items.quote_id = q.quote_id
+            ),
+            json_build_array('main')
+        ) AS item_roles,
         r.result_asset_id,
         j.error_code,
         r.provider_request_id,
@@ -198,6 +223,8 @@ JOB_SELECT = """
         q.model_version,
         q.provider_region,
         q.product_kind,
+        q.tryon_gender,
+        q.tryon_type,
         q.route_candidates,
         j.created_at,
         j.updated_at,
@@ -539,6 +566,9 @@ class PostgresRenderRuntime:
             JOIN render_jobs AS job
               ON job.job_id = result.job_id
              AND job.account_id = result.account_id
+            JOIN render_quotes AS quote
+              ON quote.quote_id = job.quote_id
+             AND quote.account_id = job.account_id
             JOIN media_assets AS asset
               ON asset.asset_id = result.result_asset_id
              AND asset.account_id = result.account_id
@@ -549,6 +579,50 @@ class PostgresRenderRuntime:
               AND asset.retention_state <> 'LEGAL_HOLD'
               AND asset.delete_after > :now
         """
+        gallery_query = """SELECT
+                result.result_id,
+                result.job_id AS render_id,
+                result.result_asset_id,
+                result.created_at,
+                asset.delete_after AS expires_at,
+                quote.person_asset_id,
+                quote.tryon_gender,
+                quote.tryon_type,
+                COALESCE(
+                    (
+                        SELECT json_agg(items.item_asset_id ORDER BY items.ordinal)
+                        FROM render_quote_items AS items
+                        WHERE items.quote_id = quote.quote_id
+                    ),
+                    json_build_array(quote.item_asset_id)
+                ) AS item_asset_ids,
+                COALESCE(
+                    (
+                        SELECT json_agg(items.role ORDER BY items.ordinal)
+                        FROM render_quote_items AS items
+                        WHERE items.quote_id = quote.quote_id
+                    ),
+                    json_build_array('main')
+                ) AS item_roles
+            FROM render_results AS result
+            JOIN render_jobs AS job
+              ON job.job_id = result.job_id
+             AND job.account_id = result.account_id
+            JOIN render_quotes AS quote
+              ON quote.quote_id = job.quote_id
+             AND quote.account_id = job.account_id
+            JOIN media_assets AS asset
+              ON asset.asset_id = result.result_asset_id
+             AND asset.account_id = result.account_id
+            WHERE result.account_id = :account
+              AND result.quality_state = 'APPROVED'
+              AND job.status = 'DELIVERED'
+              AND asset.deletion_state = 'RETAINED'
+              AND asset.retention_state <> 'LEGAL_HOLD'
+              AND asset.delete_after > :now
+            ORDER BY result.created_at DESC, result.result_id DESC
+            LIMIT :limit OFFSET :offset
+            """
         with self.engine.connect() as connection:
             saved_look_count = int(
                 connection.execute(
@@ -558,20 +632,7 @@ class PostgresRenderRuntime:
             )
             rows = (
                 connection.execute(
-                    text(
-                        """SELECT
-                            result.result_id,
-                            result.job_id AS render_id,
-                            result.result_asset_id,
-                            result.created_at,
-                            asset.delete_after AS expires_at
-                        """
-                        + gallery_scope
-                        + """
-                        ORDER BY result.created_at DESC, result.result_id DESC
-                        LIMIT :limit OFFSET :offset
-                        """
-                    ),
+                    text(gallery_query),
                     {
                         "account": account_id,
                         "now": current,
@@ -589,6 +650,15 @@ class PostgresRenderRuntime:
                 result_asset_id=row["result_asset_id"],
                 created_at=row["created_at"],
                 expires_at=row["expires_at"],
+                person_asset_id=row["person_asset_id"],
+                tryon_gender=row["tryon_gender"],
+                tryon_type=row["tryon_type"] or "SINGLE_GARMENT",
+                item_asset_ids=tuple(
+                    UUID(str(asset_id))
+                    for asset_id in (row["item_asset_ids"] or [])
+                    if asset_id
+                ),
+                item_roles=tuple(str(role) for role in (row["item_roles"] or []) if role),
             )
             for row in rows
         )

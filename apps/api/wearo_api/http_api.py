@@ -538,6 +538,9 @@ class QuoteBody(BaseModel):
 
     item_asset_id: UUID | None = None
     item_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
+    gender: Literal["male", "female"] | None = None
+    tryon_type: str = Field(default="SINGLE_GARMENT", min_length=1, max_length=32)
+    item_roles: list[str] = Field(default_factory=list, max_length=3)
     person_asset_id: UUID
     sponsored_session_id: UUID | None = None
 
@@ -1040,6 +1043,10 @@ def _job_json(job: DurableRenderJob) -> dict[str, Any]:
         "cost_wearo_tokens": 0,
         "error_code": job.error_code,
         "result_asset_id": job.result_asset_id,
+        "gender": job.tryon_gender,
+        "tryon_type": job.tryon_type,
+        "item_asset_ids": job.item_asset_ids,
+        "item_roles": job.item_roles,
         "cancel_after": job.cancel_after,
         "can_cancel": job.can_cancel(),
         "status_url": f"/api/v1/renders/{job.job_id}",
@@ -4691,6 +4698,9 @@ def create_app(
             person_image=person_image,
             item_asset_ids=item_asset_ids,
             item_images=item_images,
+            tryon_gender=body.gender,
+            tryon_type=body.tryon_type,
+            item_roles=body.item_roles or None,
             bypass_free_allowance=body.sponsored_session_id is not None,
             sponsored_remaining=sponsored_remaining,
             purchased_remaining=purchased_remaining,
@@ -4739,6 +4749,11 @@ def create_app(
                     "result_asset_id": item.result_asset_id,
                     "created_at": item.created_at,
                     "expires_at": item.expires_at,
+                    "person_asset_id": item.person_asset_id,
+                    "gender": item.tryon_gender,
+                    "tryon_type": item.tryon_type,
+                    "item_asset_ids": item.item_asset_ids,
+                    "item_roles": item.item_roles,
                 }
                 for item in gallery.items
             ],

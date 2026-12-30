@@ -41,6 +41,17 @@ const HOME_CAPTION_FALLBACKS = [
   "Confidently You",
 ];
 
+const TRY_ON_OPTIONS = [
+  { key: "SINGLE_GARMENT", label: "Single garment", genders: ["male", "female"], slots: [{ key: "main", label: "Main garment", required: true }] },
+  { key: "SAREE_OUTFIT", label: "Saree outfit", genders: ["female"], slots: [{ key: "saree", label: "Saree", required: true }, { key: "blouse", label: "Blouse" }, { key: "pallu", label: "Pallu" }] },
+  { key: "TOP_BOTTOM", label: "Top and bottom", genders: ["female"], slots: [{ key: "top", label: "Top", required: true }, { key: "bottom", label: "Skirt or pants" }] },
+  { key: "SHIRT_PANTS", label: "Shirt and pants", genders: ["male"], slots: [{ key: "shirt", label: "Shirt", required: true }, { key: "pants", label: "Pants" }] },
+  { key: "KURTA_BOTTOM", label: "Kurta and bottom", genders: ["male"], slots: [{ key: "kurta", label: "Kurta", required: true }, { key: "bottom", label: "Bottom" }] },
+  { key: "JACKET_TROUSERS", label: "Jacket and trousers", genders: ["male", "female"], slots: [{ key: "jacket", label: "Jacket", required: true }, { key: "trousers", label: "Trousers" }] },
+  { key: "DRESS", label: "Dress", genders: ["female"], slots: [{ key: "dress", label: "Dress", required: true }] },
+  { key: "JEWELLERY", label: "Jewellery", genders: ["male", "female"], slots: [{ key: "jewellery", label: "Jewellery", required: true }] },
+];
+
 function readLastHomeCaption() {
   try { return sessionStorage.getItem(LAST_HOME_CAPTION_KEY) || ""; }
   catch { return ""; }
@@ -363,10 +374,22 @@ function homeView() {
             <fieldset id="person-photo-selector" class="person-photo-selector" aria-label="Person photo"><legend>Use person photo</legend><p>Loading your saved photos…</p></fieldset>
             <button id="open-photo-picker" class="model-choose-button" type="button" disabled>Choose</button>
           </div>
+          <div class="tryon-choice-fields">
+            <label>Gender <span class="field-optional">optional</span>
+              <select id="tryon-gender" name="gender">
+                <option value="">Prefer not to specify</option>
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
+            </label>
+            <label>What are you trying on?
+              <select id="tryon-type" name="tryon_type"></select>
+            </label>
+          </div>
           <div class="wearable-picker">
             <span id="item-thumb" class="wearable-picker__thumb" aria-hidden="true">＋</span>
-            <strong>Add clothing</strong>
-            <small>Add up to 3 clothing images, such as a shirt and pants or a saree and blouse</small>
+            <strong>Add clothing images</strong>
+            <small>The first image is required. Add the optional images shown below for a complete outfit.</small>
             <div id="item-previews" class="wearable-picker__previews" aria-live="polite"></div>
             <div class="wearable-source-actions">
               <label class="wearable-source"><span aria-hidden="true">↑</span> Upload images<input name="item_upload" type="file" accept="image/jpeg,image/png,image/webp" multiple /></label>
@@ -2097,6 +2120,8 @@ function attachHomeFlow(auth) {
   const closeCameraButton = document.querySelector("#close-camera");
   const itemThumb = document.querySelector("#item-thumb");
   const itemPreviews = document.querySelector("#item-previews");
+  const tryonGender = document.querySelector("#tryon-gender");
+  const tryonType = document.querySelector("#tryon-type");
   const personPhotoSelector = document.querySelector("#person-photo-selector");
   const photoPickerDialog = document.querySelector("#photo-picker-dialog");
   const openPhotoPickerButton = document.querySelector("#open-photo-picker");
@@ -2115,9 +2140,9 @@ function attachHomeFlow(auth) {
   const allowanceRefresh = document.querySelector("#refresh-allowance");
   const buyMoreTryOns = document.querySelector("#buy-more-tryons");
   const homeCaption = document.querySelector("#home-caption");
-  const MAX_CLOTHING_IMAGES = 3;
   let itemPreviewUrls = [];
   let selectedItemFiles = [];
+  let selectedTryonType = "SINGLE_GARMENT";
   let generationActive = false;
   let activeRenderId = null;
   let selectedPersonAssetId = null;
@@ -2154,6 +2179,16 @@ function attachHomeFlow(auth) {
       || sponsoredLimitReached
       || (!sponsoredSession && personalTryOnsRemaining === 0),
     );
+  };
+
+  const selectedTryOnOption = () => TRY_ON_OPTIONS.find((option) => option.key === selectedTryonType) || TRY_ON_OPTIONS[0];
+
+  const renderTryOnTypes = () => {
+    const gender = tryonGender.value;
+    const options = TRY_ON_OPTIONS.filter((option) => !gender || option.genders.includes(gender));
+    if (!options.some((option) => option.key === selectedTryonType)) selectedTryonType = options[0].key;
+    tryonType.innerHTML = options.map((option) => `<option value="${option.key}">${option.label}</option>`).join("");
+    tryonType.value = selectedTryonType;
   };
 
   const updateCancellationAvailability = (job = null) => {
@@ -2540,30 +2575,60 @@ function attachHomeFlow(auth) {
     throw new Error("Generation did not finish within 5 minutes. Please try again.");
   };
 
+  const renderItemSelection = () => {
+    const slots = selectedTryOnOption().slots;
+    itemThumb.innerHTML = selectedItemFiles.length
+      ? `<img src="${itemPreviewUrls[0]}" alt="${escapeHtml(slots[0].label)}" />`
+      : "＋";
+    itemPreviews.innerHTML = slots.map((slot, index) => {
+      const file = selectedItemFiles[index];
+      const preview = file
+        ? `<img src="${itemPreviewUrls[index]}" alt="${escapeHtml(file.name || slot.label)}" />`
+        : `<span class="wearable-picker__slot-empty">${slot.required ? "Required" : "Optional"}</span>`;
+      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}">${preview}<strong>${escapeHtml(slot.label)}</strong><small>${slot.required ? "Required" : "Optional"}</small></span>`;
+    }).join("");
+  };
+
   const selectItemFiles = (files, sourceLabel, replace = true) => {
     const incoming = files.filter((file) => file?.type?.startsWith("image/"));
     const nextFiles = replace ? incoming : [...selectedItemFiles, ...incoming];
-    if (nextFiles.length > MAX_CLOTHING_IMAGES) {
-      setStatus(status, "Choose up to 3 clothing images per try-on.", "error");
+    const maximum = selectedTryOnOption().slots.length;
+    if (nextFiles.length > maximum) {
+      setStatus(status, `This try-on supports ${maximum} clothing image${maximum === 1 ? "" : "s"}.`, "error");
     }
-    selectedItemFiles = nextFiles.slice(0, MAX_CLOTHING_IMAGES);
+    selectedItemFiles = nextFiles.slice(0, maximum);
     itemPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
     itemPreviewUrls = selectedItemFiles.map((file) => URL.createObjectURL(file));
-    itemThumb.innerHTML = selectedItemFiles.length
-      ? `<img src="${itemPreviewUrls[0]}" alt="Selected clothing" />`
-      : "＋";
-    itemPreviews.innerHTML = selectedItemFiles.map((file, index) => `
-      <span class="wearable-picker__preview">
-        <img src="${itemPreviewUrls[index]}" alt="${escapeHtml(file.name || `Clothing ${index + 1}`)}" />
-        <small>${index + 1}</small>
-      </span>`).join("");
+    renderItemSelection();
     updateSubmitAvailability();
     setStatus(
       status,
-      `${sourceLabel} selected (${selectedItemFiles.length}/${MAX_CLOTHING_IMAGES}). Press Generate try-on when ready.`,
+      `${sourceLabel} selected (${selectedItemFiles.length}/${maximum}). Press Generate try-on when ready.`,
       "success",
     );
   };
+
+  const applyTryOnChoice = () => {
+    const maximum = selectedTryOnOption().slots.length;
+    if (selectedItemFiles.length > maximum) {
+      selectedItemFiles = selectedItemFiles.slice(0, maximum);
+      itemPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+      itemPreviewUrls = selectedItemFiles.map((file) => URL.createObjectURL(file));
+    }
+    renderItemSelection();
+    updateSubmitAvailability();
+  };
+
+  tryonGender.addEventListener("change", () => {
+    renderTryOnTypes();
+    applyTryOnChoice();
+  });
+  tryonType.addEventListener("change", () => {
+    selectedTryonType = tryonType.value;
+    applyTryOnChoice();
+  });
+  renderTryOnTypes();
+  renderItemSelection();
 
   const loadSmartAdItem = async () => {
     const token = readShopContext()?.smartAdToken;
@@ -2617,7 +2682,7 @@ function attachHomeFlow(auth) {
 
   itemUploadInput.addEventListener("change", () => {
     const files = Array.from(itemUploadInput.files || []);
-    if (files.length) selectItemFiles(files, "Clothing images");
+    if (files.length) selectItemFiles(files, "Clothing images", false);
     itemUploadInput.value = "";
   });
 
@@ -2697,6 +2762,11 @@ function attachHomeFlow(auth) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             item_asset_ids: items.map((item) => item.asset_id),
+            gender: tryonGender.value || null,
+            tryon_type: selectedTryonType,
+            item_roles: selectedTryOnOption().slots
+              .slice(0, items.length)
+              .map((slot) => slot.key),
             person_asset_id: selectedPersonAssetId,
             sponsored_session_id: sponsoredSession?.session_id || null,
           }),
@@ -2838,6 +2908,31 @@ function lookCardsMarkup(items) {
   return items.map((look) => {
     const assetId = encodeURIComponent(look.result_asset_id);
     const assetUrl = `${API_BASE}/assets/${assetId}`;
+    const roleLabels = {
+      main: "Main",
+      saree: "Saree",
+      blouse: "Blouse",
+      pallu: "Pallu",
+      top: "Top",
+      bottom: "Bottom",
+      shirt: "Shirt",
+      pants: "Pants",
+      kurta: "Kurta",
+      jacket: "Jacket",
+      trousers: "Trousers",
+      dress: "Dress",
+      jewellery: "Jewellery",
+    };
+    const inputAssets = [
+      look.person_asset_id ? { id: look.person_asset_id, label: "Person" } : null,
+      ...(look.item_asset_ids || []).map((id, index) => ({
+        id,
+        label: roleLabels[look.item_roles?.[index]] || `Clothing ${index + 1}`,
+      })),
+    ].filter(Boolean);
+    const inputMapping = inputAssets.length
+      ? `<div class="look-card__inputs"><small>${escapeHtml(look.tryon_type?.replaceAll("_", " ") || "Try-on")}${look.gender ? ` · ${escapeHtml(look.gender)}` : ""}</small><div class="look-card__input-strip">${inputAssets.map((input) => `<span title="${escapeHtml(input.label)}"><img src="${API_BASE}/assets/${encodeURIComponent(input.id)}" alt="${escapeHtml(input.label)}" loading="lazy" /></span>`).join("")}</div><small>${inputAssets.map((input) => escapeHtml(input.label)).join(" · ")}</small></div>`
+      : "";
     return `
       <article class="look-card">
         <a class="look-card__image" href="${assetUrl}" data-preview-title="Try-on from ${formatLookDate(look.created_at)}" aria-label="Preview try-on from ${formatLookDate(look.created_at)}">
@@ -2845,6 +2940,7 @@ function lookCardsMarkup(items) {
         </a>
         <div class="look-card__meta">
           <strong>${formatLookDate(look.created_at)}</strong>
+          ${inputMapping}
           <div class="look-card__retention">
             <span>${formatRetentionCountdown(look.expires_at)}</span>
             <small>Download before ${formatLookDate(look.expires_at)}</small>

@@ -11,6 +11,7 @@ from .consent import ConsentError, ConsentPurpose
 from .image_preflight import PreflightResult
 from .person_classification import AgeRange, PersonCategory
 from .product_classification import ProductCategory, ProductKind
+from .tryon_options import TryOnGender, validate_try_on_input
 
 
 class RenderPreflightError(ValueError):
@@ -51,6 +52,9 @@ class BetaRenderQuote:
     estimated_age: int | None = None
     fallback_routes: tuple[ModelRoute, ...] = ()
     item_asset_ids: tuple[UUID, ...] = ()
+    tryon_gender: TryOnGender | None = None
+    tryon_type: str = "SINGLE_GARMENT"
+    item_roles: tuple[str, ...] = ("main",)
 
     @property
     def route_candidates(self) -> tuple[ModelRoute, ...]:
@@ -126,6 +130,9 @@ class BetaRenderPreflightService:
         item_image: bytes | None = None,
         item_asset_ids: Sequence[UUID] | None = None,
         item_images: Sequence[bytes] | None = None,
+        tryon_gender: TryOnGender | None = None,
+        tryon_type: str = "SINGLE_GARMENT",
+        item_roles: Sequence[str] | None = None,
         merchant_attributes: Mapping[str, object] | None = None,
         product_price_minor: int | None = None,
         product_currency: str | None = None,
@@ -155,6 +162,20 @@ class BetaRenderPreflightService:
         if not 1 <= len(asset_ids) <= 3 or len(asset_ids) != len(images):
             raise RenderPreflightError(
                 "ITEM_COUNT_INVALID", "Add between one and three clothing images."
+            )
+        roles = tuple(item_roles) if item_roles is not None else ("main",) * len(asset_ids)
+        if item_roles is not None:
+            try:
+                validate_try_on_input(
+                    gender=tryon_gender,
+                    tryon_type=tryon_type,
+                    item_roles=roles,
+                )
+            except ValueError as error:
+                raise RenderPreflightError("TRYON_INPUT_INVALID", str(error)) from None
+        if len(roles) != len(asset_ids):
+            raise RenderPreflightError(
+                "TRYON_INPUT_INVALID", "Each clothing image must have a matching slot."
             )
         results = tuple(
             self.images.validate(
@@ -235,6 +256,9 @@ class BetaRenderPreflightService:
             age_range=result.age_range,
             estimated_age=result.estimated_age,
             fallback_routes=routes[1:],
+            tryon_gender=tryon_gender,
+            tryon_type=tryon_type,
+            item_roles=roles,
         )
         self.quotes.create(quote)
         return quote

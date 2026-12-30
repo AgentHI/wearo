@@ -207,12 +207,35 @@ class RenderRequest:
     product_kind: str | None = None
     item_images: tuple[bytes, ...] = ()
     item_mimes: tuple[str, ...] = ()
+    gender: str | None = None
+    tryon_type: str | None = None
+    item_roles: tuple[str, ...] = ()
 
     @property
     def clothing_images(self) -> tuple[tuple[bytes, str], ...]:
         if self.item_images:
             return tuple(zip(self.item_images, self.item_mimes, strict=True))
         return ((self.item_image, self.item_mime),)
+
+    @property
+    def prompt_context(self) -> str:
+        details: list[str] = []
+        if self.gender:
+            details.append(f"Visual presentation requested: {self.gender}.")
+        if self.tryon_type and self.tryon_type != "SINGLE_GARMENT":
+            details.append(f"Outfit template: {self.tryon_type}.")
+        if self.item_roles:
+            mapping = ", ".join(
+                f"IMAGE {index + 2}={role}"
+                for index, role in enumerate(self.item_roles)
+            )
+            details.append(f"Clothing reference mapping: {mapping}.")
+        return " ".join(details)
+
+
+def render_prompt(base: str, request: RenderRequest) -> str:
+    context = request.prompt_context
+    return f"{base.rstrip()} {context}" if context else base
 
 
 @dataclass(frozen=True)
@@ -458,7 +481,7 @@ class OpenAIImageEditAdapter:
         ]
         fields = {
             "model": self.model,
-            "prompt": self.prompt,
+            "prompt": render_prompt(self.prompt, request),
             "n": "1",
             "output_format": "png",
             **{
@@ -783,7 +806,7 @@ class BytePlusImageGenerationAdapter:
             raise ProviderError("CAPABILITY_UNSUPPORTED", retryable=False)
         payload: dict[str, object] = {
             "model": self.model,
-            "prompt": self.prompt,
+            "prompt": render_prompt(self.prompt, request),
             "image": [
                 self._data_url(request.person_image, request.person_mime),
                 *[
@@ -797,7 +820,8 @@ class BytePlusImageGenerationAdapter:
         }
         if self.model.startswith("dola-seedream-5-0-flash-"):
             payload["prompt"] = (
-                f"{self.prompt.rstrip()} Output a portrait image with a 2:3 aspect ratio."
+                f"{render_prompt(self.prompt, request).rstrip()} "
+                "Output a portrait image with a 2:3 aspect ratio."
             )
         else:
             payload["sequential_image_generation"] = "disabled"

@@ -163,6 +163,9 @@ class DurableRenderWorker:
                             ),
                             job_id=str(job.job_id),
                             product_kind=job.product_kind,
+                            gender=job.tryon_gender,
+                            tryon_type=job.tryon_type,
+                            item_roles=job.item_roles,
                         )
                     )
                     selected_route = route
