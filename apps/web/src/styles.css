@@ -1415,7 +1415,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .wearable-dock { display: flex; min-width: 0; flex-direction: column; gap: .75rem; }
 .wearable-dock .button { margin-top: auto; padding-inline: .6rem; font-size: .85rem; }
 .person-photo-selector { display: grid; gap: .55rem; margin: 0; padding: .7rem; border: 1px solid var(--border-mauve); border-radius: .9rem; background: var(--surface-soft); }
-.person-photo-selector legend { padding: 0 .25rem; color: var(--brand-plum); font-size: .78rem; font-weight: 700; }
+.person-photo-selector__legend { display: block; padding: 0 .25rem; color: var(--brand-plum); font-size: .78rem; font-weight: 700; }
 .person-photo-selector > p { margin: 0; color: var(--ink-mauve); font-size: .72rem; }
 .selected-person-photo { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr) auto; align-items: center; gap: .6rem; }
 .selected-person-photo > img { width: 3.25rem; aspect-ratio: 1; border-radius: .65rem; background: var(--surface-soft); object-fit: contain; object-position: center; }
@@ -1444,13 +1444,23 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .wearable-picker__thumb { display: grid; width: 100%; aspect-ratio: 1; place-items: center; overflow: hidden; border-radius: .7rem; color: var(--brand-plum); background: var(--state-lilac); font-size: 2rem; }
 .wearable-picker__thumb img { width: 100%; height: 100%; object-fit: cover; }
 .wearable-picker__previews { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; width: 100%; }
-.tryon-choice-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+.tryon-choice-fields { display: grid; grid-template-columns: 1fr; gap: .65rem; }
 .tryon-choice-fields label { display: grid; gap: .25rem; color: var(--ink-mauve); font-size: .72rem; font-weight: 700; }
 .tryon-choice-fields select { width: 100%; min-height: 2.45rem; padding: .45rem .55rem; border: 1px solid var(--border-mauve); border-radius: .6rem; color: var(--ink-charcoal); background: white; font: inherit; }
 .field-optional { color: var(--ink-mauve); font-size: .62rem; font-weight: 400; }
+.tryon-gender-field { display: grid; gap: .25rem; margin: 0; padding: 0; border: 0; }
+.tryon-gender-field legend { padding: 0; color: var(--ink-mauve); font-size: .72rem; font-weight: 700; }
+.tryon-gender-options { display: flex; justify-content: center; gap: .25rem; }
+.tryon-gender-option { position: relative; display: block; min-width: 2.35rem; color: var(--ink-charcoal); cursor: pointer; }
+.tryon-gender-option input { position: absolute; width: 1px; height: 1px; min-height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.tryon-gender-option > span { display: grid; min-height: 1.75rem; place-items: center; padding: .2rem .5rem; border: 1px solid var(--border-mauve); border-radius: .45rem; color: var(--ink-charcoal); background: white; font-size: .74rem; font-weight: 900; line-height: 1; }
+.tryon-gender-option input:checked + span { border-color: var(--brand-plum); color: white; background: var(--brand-plum); }
+.tryon-gender-option input:focus-visible + span { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+.tryon-choice-fields .tryon-type-field { gap: .55rem; }
 .wearable-picker__preview { position: relative; display: grid; min-width: 0; min-height: 4.6rem; align-content: center; justify-items: center; gap: .15rem; overflow: hidden; border-radius: .35rem; background: var(--state-lilac); }
 .wearable-picker__preview img { width: 100%; height: 100%; object-fit: contain; }
 .wearable-picker__preview.is-filled img { position: absolute; inset: 0; }
+.wearable-picker__slot-label { position: absolute; z-index: 2; right: .15rem; bottom: .15rem; left: .15rem; overflow: hidden; padding: .1rem .15rem; border-radius: .2rem; color: var(--ink-charcoal); background: rgb(255 255 255 / 86%); font-size: .5rem; line-height: 1.1; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .wearable-picker__preview strong, .wearable-picker__preview small { position: relative; z-index: 1; padding: .12rem .25rem; border-radius: .25rem; color: var(--ink-charcoal); background: rgb(255 255 255 / 82%); font-size: .58rem; line-height: 1.1; text-align: center; }
 .wearable-picker__preview small { color: var(--ink-mauve); font-size: .5rem; }
 .wearable-picker__slot-empty { color: var(--ink-mauve); font-size: .55rem; }
@@ -1469,19 +1479,17 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .tryon-composer--reference .mobile-preview__canvas .tryon-result-image { position: absolute; display: block; width: auto !important; height: auto !important; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain !important; object-position: center; aspect-ratio: auto; inset: 0; }
 .tryon-composer--reference .wearable-dock { display: grid; grid-template-rows: minmax(6rem, .7fr) minmax(11rem, 1.35fr) auto auto; gap: .45rem; }
 .tryon-composer--reference .person-photo-control { display: grid; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; gap: .3rem; padding: .45rem; border: 1px solid var(--border-mauve); border-radius: .9rem; background: var(--surface-soft); }
-.tryon-composer--reference .person-photo-selector { height: 100%; min-width: 0; align-content: center; padding: 0; border: 0; background: transparent; }
-.tryon-composer--reference .person-photo-selector legend { max-width: 100%; margin-inline: auto; padding: 0; text-align: center; white-space: nowrap; }
+.tryon-composer--reference .person-photo-control { position: relative; display: grid; height: max-content; grid-template-columns: 1fr; grid-template-rows: auto auto; align-self: start; gap: .35rem; }
+.tryon-composer--reference .person-photo-selector { height: auto; min-width: 0; align-content: center; padding: 0; border: 0; background: transparent; }
+.tryon-composer--reference .person-photo-selector__legend { max-width: 100%; margin-inline: auto; padding: 0; text-align: center; white-space: nowrap; }
 .tryon-composer--reference .selected-person-photo { grid-template-columns: 2.6rem minmax(0, 1fr); gap: .45rem; text-align: left; }
 .tryon-composer--reference .selected-person-photo > img,
 .tryon-composer--reference .selected-person-photo > .person-photo-placeholder { width: 2.6rem; background: white; object-fit: contain; }
 .tryon-composer--reference .selected-person-photo > div { justify-items: start; }
-.tryon-composer--reference .model-choose-button { width: 100%; min-height: 1.9rem; padding: .3rem .65rem; border: 1px solid var(--brand-plum); border-radius: .65rem; color: var(--brand-plum); background: white; font: inherit; font-size: .67rem; font-weight: 800; cursor: pointer; }
+.tryon-composer--reference .model-choose-button { position: static; display: inline-flex; width: 100%; min-height: 1.9rem; align-items: center; justify-content: center; gap: .35rem; padding: .25rem .55rem; border: 1px solid var(--brand-plum); border-radius: .55rem; color: var(--brand-plum); background: white; font: inherit; font-size: .65rem; font-weight: 800; cursor: pointer; }
+.tryon-composer--reference .model-choose-button svg { width: 1rem; height: 1rem; }
 .tryon-composer--reference .model-choose-button:disabled { cursor: wait; opacity: .5; }
-.tryon-composer--reference .wearable-picker { display: grid; min-height: 0; grid-template-columns: 1fr; grid-template-rows: minmax(5.5rem, 1fr) auto auto auto; align-content: stretch; padding: .55rem; }
-.tryon-composer--reference .wearable-picker__thumb { width: 100%; height: 100%; min-height: 5.5rem; max-height: none; grid-row: auto; aspect-ratio: auto; }
-.tryon-composer--reference .wearable-picker__thumb img { object-fit: contain; }
-.tryon-composer--reference .wearable-picker > strong { justify-self: center; color: var(--brand-plum); text-align: center; }
-.tryon-composer--reference .wearable-picker > small { justify-self: center; color: var(--ink-mauve); text-align: center; }
+.tryon-composer--reference .wearable-picker { display: grid; min-height: 0; grid-template-columns: 1fr; grid-template-rows: auto auto; align-content: start; gap: .45rem; padding: .55rem; }
 .tryon-composer--reference .wearable-source-actions { width: 100%; grid-column: auto; }
 .tryon-composer--reference .start-tryon-button { min-height: 3rem; margin: 0; border-radius: .8rem; font-size: .8rem; }
 .tryon-composer--reference .status-panel { padding: .5rem .6rem; font-size: .65rem; }
@@ -1493,17 +1501,17 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .tryon-studio__heading .eyebrow { margin-bottom: .08rem; font-size: .48rem; line-height: .7rem; }
   .tryon-composer--reference .tryon-studio__heading h2 { margin-top: 0; font-size: .9rem; line-height: 1.15; }
   .tryon-composer--reference .tryon-studio__heading > span { padding: .22rem .35rem; font-size: .48rem; white-space: nowrap; }
-  .tryon-composer--reference .tryon-workspace { grid-template-columns: minmax(0, 1.72fr) minmax(5.75rem, .78fr); gap: .35rem; }
-  .tryon-composer--reference .mobile-preview__canvas { aspect-ratio: 2 / 3; border-radius: .65rem; }
+  .tryon-composer--reference .tryon-workspace { grid-template-columns: 1fr; gap: .65rem; }
+  .tryon-composer--reference .mobile-preview__canvas { min-height: 11rem; max-height: 14rem; aspect-ratio: 4 / 3; border-radius: .65rem; }
   .tryon-composer--reference .tryon-placeholder { gap: .12rem; padding: .45rem; }
   .tryon-composer--reference .tryon-placeholder::after { width: 5rem; height: 5rem; }
   .tryon-composer--reference .tryon-placeholder img { width: 4.5rem !important; }
   .tryon-composer--reference .tryon-placeholder > span { font-size: .8rem; }
   .tryon-composer--reference .tryon-placeholder > strong { font-size: .58rem; }
   .tryon-composer--reference .tryon-placeholder > small { font-size: .46rem; line-height: 1.25; }
-  .tryon-composer--reference .wearable-dock { grid-template-rows: minmax(4.25rem, .7fr) minmax(7.35rem, 1.35fr) auto auto; gap: .3rem; }
-  .tryon-composer--reference .person-photo-control { gap: .18rem; padding: .28rem; border-radius: .6rem; }
-  .tryon-composer--reference .person-photo-selector legend { font-size: .54rem; line-height: 1.1; }
+  .tryon-composer--reference .wearable-dock { display: grid; grid-column: auto; grid-template-columns: 1fr; grid-template-rows: none; gap: .55rem; }
+  .tryon-composer--reference .person-photo-control { display: grid; grid-template-columns: 1fr; grid-template-rows: auto auto; gap: .3rem; margin-bottom: .45rem; padding: .4rem; border-radius: .6rem; }
+  .tryon-composer--reference .person-photo-selector__legend { font-size: .54rem; line-height: 1.1; }
   .tryon-composer--reference .person-photo-selector > p { font-size: .48rem; line-height: 1.2; text-align: center; }
   .tryon-composer--reference .selected-person-photo { grid-template-columns: 1.75rem minmax(0, 1fr); gap: .22rem; }
   .tryon-composer--reference .selected-person-photo > img,
@@ -1511,11 +1519,22 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .selected-person-photo small,
   .tryon-composer--reference .selected-person-photo span { font-size: .44rem; line-height: 1.15; }
   .tryon-composer--reference .selected-person-photo strong { max-width: 100%; font-size: .53rem; }
-  .tryon-composer--reference .model-choose-button { min-height: 1.55rem; padding: .16rem .25rem; border-radius: .45rem; font-size: .5rem; }
-  .tryon-composer--reference .wearable-picker { grid-template-rows: minmax(3.5rem, 1fr) auto auto auto; gap: .18rem; padding: .28rem; border-radius: .6rem; }
-  .tryon-composer--reference .wearable-picker__thumb { min-height: 3.5rem; border-radius: .45rem; font-size: 1.2rem; }
-  .tryon-composer--reference .wearable-picker > strong { font-size: .6rem; line-height: 1.1; }
-  .tryon-composer--reference .wearable-picker > small { font-size: .46rem; line-height: 1.2; }
+  .tryon-composer--reference .model-choose-button { min-height: 1.75rem; padding: .2rem .45rem; border-radius: .45rem; font-size: .56rem; }
+  .tryon-composer--reference .model-choose-button svg { width: .85rem; height: .85rem; }
+  .tryon-composer--reference .tryon-choice-fields { grid-template-columns: 1fr; align-self: start; gap: .35rem; }
+  .tryon-composer--reference .tryon-gender-field { gap: .1rem; }
+  .tryon-composer--reference .tryon-gender-field legend { font-size: .62rem; line-height: 1; }
+  .tryon-composer--reference .tryon-gender-option > span { min-height: 1.3rem; padding: .1rem .35rem; font-size: .62rem; }
+  .tryon-composer--reference .tryon-choice-fields label { font-size: .64rem; }
+  .tryon-composer--reference .tryon-choice-fields .tryon-type-field { gap: .4rem; }
+  .tryon-composer--reference .tryon-choice-fields select { min-height: 2rem; font-size: .64rem; }
+  .tryon-composer--reference .wearable-picker { grid-template-columns: 1fr; grid-template-rows: auto auto; align-items: center; gap: .45rem; padding: .55rem; border-radius: .7rem; }
+  .tryon-composer--reference .wearable-picker__previews { grid-column: 1; grid-row: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .3rem; }
+  .tryon-composer--reference .wearable-picker__preview { display: grid; min-height: 3.8rem; aspect-ratio: 1; grid-template-columns: 1fr; grid-template-rows: 1fr; align-items: center; justify-items: center; padding: 0; }
+  .tryon-composer--reference .wearable-picker__preview img,
+  .tryon-composer--reference .wearable-picker__preview.is-filled img { position: absolute; width: 100%; height: 100%; grid-column: 1; grid-row: 1; object-fit: contain; }
+  .tryon-composer--reference .wearable-picker__preview .wearable-picker__slot-empty { display: grid; width: 100%; height: 100%; grid-column: 1; grid-row: 1; place-items: center; color: var(--brand-plum); font-size: 1.5rem; }
+  .tryon-composer--reference .wearable-source-actions { grid-column: 1; grid-row: 2; }
   .tryon-composer--reference .wearable-source-actions { gap: .18rem; }
   .tryon-composer--reference .wearable-source { min-height: 1.85rem; gap: .1rem; padding: .18rem .1rem; border-radius: .42rem; font-size: .46rem; }
   .tryon-composer--reference .wearable-source svg { width: .75rem; height: .75rem; }

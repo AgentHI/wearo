@@ -371,25 +371,22 @@ function homeView() {
         </div>
         <form id="try-on-form" class="wearable-dock" novalidate>
           <div class="person-photo-control">
-            <fieldset id="person-photo-selector" class="person-photo-selector" aria-label="Person photo"><legend>Use person photo</legend><p>Loading your saved photos…</p></fieldset>
-            <button id="open-photo-picker" class="model-choose-button" type="button" disabled>Choose</button>
+            <div id="person-photo-selector" class="person-photo-selector" role="group" aria-label="Person photo"><strong class="person-photo-selector__legend">Use person photo</strong><p>Loading your saved photos…</p></div>
+            <button id="open-photo-picker" class="model-choose-button" type="button" title="Choose another person photo" aria-label="Choose another person photo" disabled><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg><span>Choose photo</span></button>
           </div>
           <div class="tryon-choice-fields">
-            <label>Gender <span class="field-optional">optional</span>
-              <select id="tryon-gender" name="gender">
-                <option value="">Prefer not to specify</option>
-                <option value="female">Female</option>
-                <option value="male">Male</option>
-              </select>
-            </label>
-            <label>What are you trying on?
+            <fieldset class="tryon-gender-field">
+              <legend>Gender <span class="field-optional">optional</span></legend>
+              <div class="tryon-gender-options">
+                <label class="tryon-gender-option"><input type="radio" name="gender" value="male" /><span>M</span></label>
+                <label class="tryon-gender-option"><input type="radio" name="gender" value="female" /><span>F</span></label>
+              </div>
+            </fieldset>
+            <label class="tryon-type-field">Try-on type
               <select id="tryon-type" name="tryon_type"></select>
             </label>
           </div>
           <div class="wearable-picker">
-            <span id="item-thumb" class="wearable-picker__thumb" aria-hidden="true">＋</span>
-            <strong>Add clothing images</strong>
-            <small>The first image is required. Add the optional images shown below for a complete outfit.</small>
             <div id="item-previews" class="wearable-picker__previews" aria-live="polite"></div>
             <div class="wearable-source-actions">
               <label class="wearable-source"><span aria-hidden="true">↑</span> Upload images<input name="item_upload" type="file" accept="image/jpeg,image/png,image/webp" multiple /></label>
@@ -2118,9 +2115,8 @@ function attachHomeFlow(auth) {
   const cameraStatus = document.querySelector("#camera-status");
   const capturePhotoButton = document.querySelector("#capture-photo");
   const closeCameraButton = document.querySelector("#close-camera");
-  const itemThumb = document.querySelector("#item-thumb");
   const itemPreviews = document.querySelector("#item-previews");
-  const tryonGender = document.querySelector("#tryon-gender");
+  const tryonGenderOptions = [...document.querySelectorAll('input[name="gender"]')];
   const tryonType = document.querySelector("#tryon-type");
   const personPhotoSelector = document.querySelector("#person-photo-selector");
   const photoPickerDialog = document.querySelector("#photo-picker-dialog");
@@ -2182,9 +2178,10 @@ function attachHomeFlow(auth) {
   };
 
   const selectedTryOnOption = () => TRY_ON_OPTIONS.find((option) => option.key === selectedTryonType) || TRY_ON_OPTIONS[0];
+  const selectedTryonGender = () => document.querySelector('input[name="gender"]:checked')?.value || "";
 
   const renderTryOnTypes = () => {
-    const gender = tryonGender.value;
+    const gender = selectedTryonGender();
     const options = TRY_ON_OPTIONS.filter((option) => !gender || option.genders.includes(gender));
     if (!options.some((option) => option.key === selectedTryonType)) selectedTryonType = options[0].key;
     tryonType.innerHTML = options.map((option) => `<option value="${option.key}">${option.label}</option>`).join("");
@@ -2342,7 +2339,7 @@ function attachHomeFlow(auth) {
       const renderSelectedPhoto = () => {
         const current = images.find((image) => image.person_asset_id === selectedPersonAssetId) || images[0];
         const label = escapeHtml(photoLabel(current));
-        personPhotoSelector.innerHTML = `<legend>Use person photo</legend><div class="selected-person-photo"><img src="${API_BASE}/assets/${encodeURIComponent(current.person_asset_id)}" alt="" data-person-photo-image /><div><small>Selected photo</small><strong>${label}</strong><span>${images.length} saved photo${images.length === 1 ? "" : "s"}</span></div></div>`;
+        personPhotoSelector.innerHTML = `<strong class="person-photo-selector__legend">Use person photo</strong><div class="selected-person-photo"><img src="${API_BASE}/assets/${encodeURIComponent(current.person_asset_id)}" alt="" data-person-photo-image /><div><small>Selected photo</small><strong>${label}</strong><span>${images.length} saved photo${images.length === 1 ? "" : "s"}</span></div></div>`;
         openPhotoPickerButton.disabled = false;
       };
       photoPickerGrid.innerHTML = images.map((image) => {
@@ -2577,15 +2574,12 @@ function attachHomeFlow(auth) {
 
   const renderItemSelection = () => {
     const slots = selectedTryOnOption().slots;
-    itemThumb.innerHTML = selectedItemFiles.length
-      ? `<img src="${itemPreviewUrls[0]}" alt="${escapeHtml(slots[0].label)}" />`
-      : "＋";
     itemPreviews.innerHTML = slots.map((slot, index) => {
       const file = selectedItemFiles[index];
       const preview = file
         ? `<img src="${itemPreviewUrls[index]}" alt="${escapeHtml(file.name || slot.label)}" />`
-        : `<span class="wearable-picker__slot-empty">${slot.required ? "Required" : "Optional"}</span>`;
-      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}">${preview}<strong>${escapeHtml(slot.label)}</strong><small>${slot.required ? "Required" : "Optional"}</small></span>`;
+        : `<span class="wearable-picker__slot-empty" aria-label="${escapeHtml(slot.label)} ${slot.required ? "required" : "optional"}">＋</span>`;
+      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}" title="${escapeHtml(slot.label)}">${preview}<span class="wearable-picker__slot-label">${escapeHtml(slot.label)}</span></span>`;
     }).join("");
   };
 
@@ -2619,10 +2613,10 @@ function attachHomeFlow(auth) {
     updateSubmitAvailability();
   };
 
-  tryonGender.addEventListener("change", () => {
+  tryonGenderOptions.forEach((input) => input.addEventListener("change", () => {
     renderTryOnTypes();
     applyTryOnChoice();
-  });
+  }));
   tryonType.addEventListener("change", () => {
     selectedTryonType = tryonType.value;
     applyTryOnChoice();
@@ -2762,7 +2756,7 @@ function attachHomeFlow(auth) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             item_asset_ids: items.map((item) => item.asset_id),
-            gender: tryonGender.value || null,
+            gender: selectedTryonGender() || null,
             tryon_type: selectedTryonType,
             item_roles: selectedTryOnOption().slots
               .slice(0, items.length)
