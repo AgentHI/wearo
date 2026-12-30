@@ -1505,15 +1505,15 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .tryon-studio__heading .eyebrow { margin-bottom: .08rem; font-size: .48rem; line-height: .7rem; }
   .tryon-composer--reference .tryon-studio__heading h2 { margin-top: 0; font-size: .9rem; line-height: 1.15; }
   .tryon-composer--reference .tryon-studio__heading > span { padding: .22rem .35rem; font-size: .48rem; white-space: nowrap; }
-  .tryon-composer--reference .tryon-workspace { grid-template-columns: 1fr; gap: .65rem; }
-  .tryon-composer--reference .mobile-preview__canvas { min-height: 11rem; max-height: 14rem; aspect-ratio: 4 / 3; border-radius: .65rem; }
+  .tryon-composer--reference .tryon-workspace { grid-template-columns: minmax(7.25rem, .72fr) minmax(0, 1.28fr); align-items: start; gap: .45rem; }
+  .tryon-composer--reference .mobile-preview__canvas { grid-column: 1; grid-row: 1; min-height: 13rem; max-height: none; aspect-ratio: 2 / 3; border-radius: .65rem; }
   .tryon-composer--reference .tryon-placeholder { gap: .12rem; padding: .45rem; }
   .tryon-composer--reference .tryon-placeholder::after { width: 5rem; height: 5rem; }
   .tryon-composer--reference .tryon-placeholder img { width: 4.5rem !important; }
   .tryon-composer--reference .tryon-placeholder > span { font-size: .8rem; }
   .tryon-composer--reference .tryon-placeholder > strong { font-size: .58rem; }
   .tryon-composer--reference .tryon-placeholder > small { font-size: .46rem; line-height: 1.25; }
-  .tryon-composer--reference .wearable-dock { display: grid; grid-column: auto; grid-template-columns: 1fr; grid-template-rows: none; gap: .55rem; }
+  .tryon-composer--reference .wearable-dock { display: grid; grid-column: 2; grid-row: 1; grid-template-columns: 1fr; grid-template-rows: none; gap: .55rem; }
   .tryon-composer--reference .person-photo-control { display: grid; grid-template-columns: 1fr; grid-template-rows: auto auto; gap: .3rem; margin-bottom: .45rem; padding: .4rem; border-radius: .6rem; }
   .tryon-composer--reference .person-photo-selector__legend { font-size: .54rem; line-height: 1.1; }
   .tryon-composer--reference .person-photo-selector > p { font-size: .48rem; line-height: 1.2; text-align: center; }
@@ -1546,6 +1546,11 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .start-tryon-button { min-height: 2.25rem; padding: .3rem .15rem; border-radius: .55rem; font-size: .56rem; line-height: 1.1; }
   .tryon-composer--reference .status-panel { padding: .32rem .38rem; font-size: .48rem; line-height: 1.25; }
   .tryon-composer--reference .tryon-disclaimer { font-size: .52rem; }
+}
+@media (max-width: 22rem) {
+  .tryon-composer--reference .tryon-workspace { grid-template-columns: 1fr; }
+  .tryon-composer--reference .mobile-preview__canvas { grid-column: auto; grid-row: auto; min-height: 11rem; max-height: 14rem; aspect-ratio: 4 / 3; }
+  .tryon-composer--reference .wearable-dock { grid-column: auto; grid-row: auto; }
 }
 .camera-dialog { width: min(calc(100% - 1.5rem), 30rem); max-height: calc(100dvh - 1.5rem); padding: 0; overflow: hidden; border: 0; border-radius: 1.2rem; color: var(--ink-charcoal); background: white; box-shadow: var(--shadow-lg); }
 .camera-dialog::backdrop { background: rgb(37 17 41 / 72%); backdrop-filter: blur(.2rem); }
