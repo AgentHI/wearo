@@ -2138,6 +2138,7 @@ function attachHomeFlow(auth) {
   const homeCaption = document.querySelector("#home-caption");
   let itemPreviewUrls = [];
   let selectedItemFiles = [];
+  let selectedItemIndex = null;
   let selectedTryonType = "SINGLE_GARMENT";
   let generationActive = false;
   let activeRenderId = null;
@@ -2589,41 +2590,70 @@ function attachHomeFlow(auth) {
       const removeButton = file
         ? `<button class="wearable-picker__remove" type="button" data-remove-item-index="${index}" aria-label="Remove ${escapeHtml(slot.label)}" title="Remove ${escapeHtml(slot.label)}">×</button>`
         : "";
-      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}" title="${escapeHtml(slot.label)}">${preview}<span class="wearable-picker__slot-label">${escapeHtml(slot.label)}</span>${removeButton}</span>`;
+      const selected = selectedItemIndex === index;
+      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}${selected ? " is-selected" : ""}" role="button" tabindex="0" aria-pressed="${selected}" data-select-item-index="${index}" title="Select ${escapeHtml(slot.label)} slot">${preview}<span class="wearable-picker__slot-label">${escapeHtml(slot.label)}</span>${removeButton}</span>`;
     }).join("");
+  };
+
+  const selectItemSlot = (index, announce = true) => {
+    const slots = selectedTryOnOption().slots;
+    if (!Number.isInteger(index) || index < 0 || index >= slots.length) return;
+    selectedItemIndex = index;
+    renderItemSelection();
+    if (announce) setStatus(status, `${slots[index].label} slot selected. Choose an image to add or replace it.`, "success");
   };
 
   itemPreviews.addEventListener("click", (event) => {
     const removeButton = event.target.closest("[data-remove-item-index]");
-    if (!removeButton) return;
-    const index = Number(removeButton.dataset.removeItemIndex);
-    if (!Number.isInteger(index) || index < 0 || index >= selectedItemFiles.length) return;
-    const removedSlot = selectedTryOnOption().slots[index];
-    const removedUrl = itemPreviewUrls[index];
-    if (removedUrl) URL.revokeObjectURL(removedUrl);
-    selectedItemFiles[index] = null;
-    itemPreviewUrls[index] = null;
-    renderItemSelection();
-    updateSubmitAvailability();
-    setStatus(status, `${removedSlot?.label || "Clothing image"} removed.`, "success");
+    if (removeButton) {
+      const index = Number(removeButton.dataset.removeItemIndex);
+      if (!Number.isInteger(index) || index < 0 || index >= selectedItemFiles.length) return;
+      const removedSlot = selectedTryOnOption().slots[index];
+      const removedUrl = itemPreviewUrls[index];
+      if (removedUrl) URL.revokeObjectURL(removedUrl);
+      selectedItemFiles[index] = null;
+      itemPreviewUrls[index] = null;
+      selectedItemIndex = index;
+      renderItemSelection();
+      updateSubmitAvailability();
+      setStatus(status, `${removedSlot?.label || "Clothing image"} removed. Select an image to add it again.`, "success");
+      return;
+    }
+    const slot = event.target.closest("[data-select-item-index]");
+    if (slot) selectItemSlot(Number(slot.dataset.selectItemIndex));
+  });
+
+  itemPreviews.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const slot = event.target.closest("[data-select-item-index]");
+    if (!slot || event.target.closest("[data-remove-item-index]")) return;
+    event.preventDefault();
+    selectItemSlot(Number(slot.dataset.selectItemIndex));
   });
 
   const selectItemFiles = (files, sourceLabel, replace = true) => {
     const incoming = files.filter((file) => file?.type?.startsWith("image/"));
     const maximum = selectedTryOnOption().slots.length;
     const nextFiles = replace ? incoming.slice(0, maximum) : selectedItemFiles.slice(0, maximum);
+    let availableSlots = maximum;
     if (!replace) {
+      availableSlots = Number.isInteger(selectedItemIndex)
+        ? 1 + nextFiles.filter((file, index) => index > selectedItemIndex && !file).length
+        : nextFiles.filter((file) => !file).length;
+      let targetIndex = Number.isInteger(selectedItemIndex)
+        ? selectedItemIndex
+        : nextFiles.findIndex((existingFile) => !existingFile);
       incoming.forEach((file) => {
-        if (nextFiles.length >= maximum && nextFiles.every(Boolean)) return;
-        const emptyIndex = nextFiles.findIndex((existingFile) => !existingFile);
-        if (emptyIndex >= 0) nextFiles[emptyIndex] = file;
-        else if (nextFiles.length < maximum) nextFiles.push(file);
+        if (targetIndex < 0 || targetIndex >= maximum) return;
+        nextFiles[targetIndex] = file;
+        targetIndex = nextFiles.findIndex((existingFile, index) => index > targetIndex && !existingFile);
       });
     }
-    if (incoming.length > maximum || (!replace && selectedItemCount() + incoming.length > maximum)) {
+    if (incoming.length > maximum || (!replace && incoming.length > availableSlots)) {
       setStatus(status, `This try-on supports ${maximum} clothing image${maximum === 1 ? "" : "s"}.`, "error");
     }
     selectedItemFiles = nextFiles;
+    if (replace) selectedItemIndex = null;
     rebuildItemPreviewUrls();
     renderItemSelection();
     updateSubmitAvailability();
@@ -2640,6 +2670,7 @@ function attachHomeFlow(auth) {
       selectedItemFiles = selectedItemFiles.slice(0, maximum);
       rebuildItemPreviewUrls();
     }
+    if (selectedItemIndex !== null && selectedItemIndex >= maximum) selectedItemIndex = null;
     renderItemSelection();
     updateSubmitAvailability();
   };

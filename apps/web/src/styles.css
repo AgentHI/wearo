@@ -1457,7 +1457,9 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .tryon-gender-option input:checked + span { border-color: var(--brand-plum); color: white; background: var(--brand-plum); }
 .tryon-gender-option input:focus-visible + span { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 .tryon-choice-fields .tryon-type-field { gap: .55rem; }
-.wearable-picker__preview { position: relative; display: grid; min-width: 0; min-height: 4.6rem; align-content: center; justify-items: center; gap: .15rem; overflow: hidden; border-radius: .35rem; background: var(--state-lilac); }
+.wearable-picker__preview { position: relative; display: grid; min-width: 0; min-height: 4.6rem; align-content: center; justify-items: center; gap: .15rem; overflow: hidden; border-radius: .35rem; background: var(--state-lilac); cursor: pointer; }
+.wearable-picker__preview.is-selected { box-shadow: 0 0 0 2px var(--brand-plum); }
+.wearable-picker__preview:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .wearable-picker__preview img { width: 100%; height: 100%; object-fit: contain; }
 .wearable-picker__preview.is-filled img { position: absolute; inset: 0; }
 .wearable-picker__slot-label { position: absolute; z-index: 2; right: .15rem; bottom: .15rem; left: .15rem; overflow: hidden; padding: .1rem .15rem; border-radius: .2rem; color: var(--ink-charcoal); background: rgb(255 255 255 / 86%); font-size: .5rem; line-height: 1.1; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
