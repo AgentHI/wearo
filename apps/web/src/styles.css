@@ -1461,6 +1461,8 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .wearable-picker__preview img { width: 100%; height: 100%; object-fit: contain; }
 .wearable-picker__preview.is-filled img { position: absolute; inset: 0; }
 .wearable-picker__slot-label { position: absolute; z-index: 2; right: .15rem; bottom: .15rem; left: .15rem; overflow: hidden; padding: .1rem .15rem; border-radius: .2rem; color: var(--ink-charcoal); background: rgb(255 255 255 / 86%); font-size: .5rem; line-height: 1.1; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.wearable-picker__remove { position: absolute; z-index: 3; top: .15rem; right: .15rem; display: grid; width: 1.15rem; height: 1.15rem; place-items: center; padding: 0; border: 1px solid white; border-radius: 50%; color: white; background: var(--brand-plum); font-size: .85rem; font-weight: 800; line-height: 1; cursor: pointer; }
+.wearable-picker__remove:hover { background: var(--brand-aubergine); }
 .wearable-picker__preview strong, .wearable-picker__preview small { position: relative; z-index: 1; padding: .12rem .25rem; border-radius: .25rem; color: var(--ink-charcoal); background: rgb(255 255 255 / 82%); font-size: .58rem; line-height: 1.1; text-align: center; }
 .wearable-picker__preview small { color: var(--ink-mauve); font-size: .5rem; }
 .wearable-picker__slot-empty { color: var(--ink-mauve); font-size: .55rem; }
@@ -1534,6 +1536,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .wearable-picker__preview img,
   .tryon-composer--reference .wearable-picker__preview.is-filled img { position: absolute; width: 100%; height: 100%; grid-column: 1; grid-row: 1; object-fit: contain; }
   .tryon-composer--reference .wearable-picker__preview .wearable-picker__slot-empty { display: grid; width: 100%; height: 100%; grid-column: 1; grid-row: 1; place-items: center; color: var(--brand-plum); font-size: 1.5rem; }
+  .tryon-composer--reference .wearable-picker__remove { top: .1rem; right: .1rem; width: .95rem; height: .95rem; font-size: .7rem; }
   .tryon-composer--reference .wearable-source-actions { grid-column: 1; grid-row: 2; }
   .tryon-composer--reference .wearable-source-actions { gap: .18rem; }
   .tryon-composer--reference .wearable-source { min-height: 1.85rem; gap: .1rem; padding: .18rem .1rem; border-radius: .42rem; font-size: .46rem; }

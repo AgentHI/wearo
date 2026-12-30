@@ -92,7 +92,13 @@ def validate_try_on_input(
         raise ValueError("That try-on type is not available for the selected gender.")
     if not 1 <= len(item_roles) <= len(option.slots):
         raise ValueError("Upload the main image and any optional images for this try-on.")
-    expected_roles = tuple(slot.key for slot in option.slots[: len(item_roles)])
+    available_roles = {slot.key for slot in option.slots}
+    if len(set(item_roles)) != len(item_roles) or any(role not in available_roles for role in item_roles):
+        raise ValueError("Upload clothing images in the displayed slot order.")
+    required_roles = {slot.key for slot in option.slots if slot.required}
+    if not required_roles.issubset(item_roles):
+        raise ValueError("Upload clothing images in the displayed slot order.")
+    expected_roles = tuple(slot.key for slot in option.slots if slot.key in item_roles)
     if item_roles != expected_roles:
         raise ValueError("Upload clothing images in the displayed slot order.")
     return item_roles

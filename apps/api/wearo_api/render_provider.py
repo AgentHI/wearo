@@ -13,6 +13,7 @@ from typing import Protocol
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .render_quality_strategy import RenderQuality, quality_parameters
+from .tryon_options import TRY_ON_OPTIONS_BY_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -220,16 +221,37 @@ class RenderRequest:
     @property
     def prompt_context(self) -> str:
         details: list[str] = []
+        details.append(
+            "TRY-ON INPUTS: IMAGE 1 is the locked person photo. Use the clothing references "
+            "below as the only target garments."
+        )
         if self.gender:
-            details.append(f"Visual presentation requested: {self.gender}.")
-        if self.tryon_type and self.tryon_type != "SINGLE_GARMENT":
-            details.append(f"Outfit template: {self.tryon_type}.")
+            details.append(f"Requested visual presentation: {self.gender}.")
+        if self.tryon_type:
+            option = TRY_ON_OPTIONS_BY_KEY.get(self.tryon_type)
+            outfit_label = option.label if option else self.tryon_type.replace("_", " ").title()
+            details.append(f"Requested outfit type: {outfit_label}.")
         if self.item_roles:
+            role_labels = {
+                slot.key: slot.label
+                for option in TRY_ON_OPTIONS_BY_KEY.values()
+                for slot in option.slots
+            }
             mapping = ", ".join(
-                f"IMAGE {index + 2}={role}"
+                f"IMAGE {index + 2}={role_labels.get(role, role)}"
                 for index, role in enumerate(self.item_roles)
             )
-            details.append(f"Clothing reference mapping: {mapping}.")
+            details.append(
+                f"Exact clothing reference mapping: {mapping}. Use each mapped image for that "
+                "slot only, preserve its exact appearance, and combine all mapped garments into "
+                "one coherent outfit."
+            )
+        else:
+            details.append("IMAGE 2 is the main garment reference and must be used exactly once.")
+        details.append(
+            "Do not invent clothing for an empty optional slot, move a garment to another slot, "
+            "or copy people, props, backgrounds, or accessories from clothing references."
+        )
         return " ".join(details)
 
 

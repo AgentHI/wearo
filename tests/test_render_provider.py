@@ -24,6 +24,7 @@ from apps.api.wearo_api.render_provider import (
     apparel_accessory_preserving_prompt,
     person_preserving_negative_prompt,
     person_preserving_prompt,
+    render_prompt,
     runware_aspect_dimensions,
 )
 
@@ -93,6 +94,29 @@ class MultipartTransport:
 
 def request(capability: str = "APPAREL") -> RenderRequest:
     return RenderRequest(b"person", b"item", "image/jpeg", "image/png", capability)
+
+
+def test_render_prompt_includes_tryon_inputs_and_slot_mapping() -> None:
+    prompt = render_prompt(
+        "base prompt",
+        RenderRequest(
+            b"person",
+            b"saree",
+            "image/jpeg",
+            "image/png",
+            "APPAREL",
+            item_images=(b"saree", b"pallu"),
+            item_mimes=("image/png", "image/png"),
+            gender="female",
+            tryon_type="SAREE_OUTFIT",
+            item_roles=("saree", "pallu"),
+        ),
+    )
+
+    assert "Requested visual presentation: female." in prompt
+    assert "Requested outfit type: Saree outfit." in prompt
+    assert "IMAGE 2=Saree, IMAGE 3=Pallu" in prompt
+    assert "empty optional slot" in prompt
 
 
 def success() -> HttpResponse:
@@ -180,7 +204,7 @@ def test_openai_request_uses_two_references_and_records_provenance() -> None:
     assert fields["model"] == "gpt-image-2.5-sunburst"
     assert fields["quality"] == "high" and fields["size"] == "1664x2496"
     assert "stream" not in fields and "partial_images" not in fields
-    assert fields["prompt"] == OpenAIImageEditAdapter.prompt
+    assert fields["prompt"] == render_prompt(OpenAIImageEditAdapter.prompt, original)
     assert "CATEGORY IS FIXED AS CLOTHING" in fields["prompt"]
     assert "Extract exactly one garment" in fields["prompt"]
     assert "discard every other visual element" in fields["prompt"]

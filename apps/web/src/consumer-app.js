@@ -2146,6 +2146,13 @@ function attachHomeFlow(auth) {
   let sponsoredAdvertisementUrl = null;
   let businessTryOnsAllowed = true;
   let personalTryOnsRemaining = null;
+  const selectedItemCount = () => selectedItemFiles.filter(Boolean).length;
+  const rebuildItemPreviewUrls = () => {
+    itemPreviewUrls.forEach((url) => {
+      if (url) URL.revokeObjectURL(url);
+    });
+    itemPreviewUrls = selectedItemFiles.map((file) => (file ? URL.createObjectURL(file) : null));
+  };
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
   const completionAudioContext = AudioContextClass ? new AudioContextClass() : null;
   const fallbackCompletionSound = new Audio(TRY_ON_COMPLETE_SOUND);
@@ -2170,7 +2177,7 @@ function attachHomeFlow(auth) {
     submit.disabled = Boolean(
       generationActive
       || !businessTryOnsAllowed
-      || selectedItemFiles.length === 0
+      || selectedItemCount() === 0
       || !selectedPersonAssetId
       || sponsoredLimitReached
       || (!sponsoredSession && personalTryOnsRemaining === 0),
@@ -2579,25 +2586,50 @@ function attachHomeFlow(auth) {
       const preview = file
         ? `<img src="${itemPreviewUrls[index]}" alt="${escapeHtml(file.name || slot.label)}" />`
         : `<span class="wearable-picker__slot-empty" aria-label="${escapeHtml(slot.label)} ${slot.required ? "required" : "optional"}">＋</span>`;
-      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}" title="${escapeHtml(slot.label)}">${preview}<span class="wearable-picker__slot-label">${escapeHtml(slot.label)}</span></span>`;
+      const removeButton = file
+        ? `<button class="wearable-picker__remove" type="button" data-remove-item-index="${index}" aria-label="Remove ${escapeHtml(slot.label)}" title="Remove ${escapeHtml(slot.label)}">×</button>`
+        : "";
+      return `<span class="wearable-picker__preview${file ? " is-filled" : ""}" title="${escapeHtml(slot.label)}">${preview}<span class="wearable-picker__slot-label">${escapeHtml(slot.label)}</span>${removeButton}</span>`;
     }).join("");
   };
 
+  itemPreviews.addEventListener("click", (event) => {
+    const removeButton = event.target.closest("[data-remove-item-index]");
+    if (!removeButton) return;
+    const index = Number(removeButton.dataset.removeItemIndex);
+    if (!Number.isInteger(index) || index < 0 || index >= selectedItemFiles.length) return;
+    const removedSlot = selectedTryOnOption().slots[index];
+    const removedUrl = itemPreviewUrls[index];
+    if (removedUrl) URL.revokeObjectURL(removedUrl);
+    selectedItemFiles[index] = null;
+    itemPreviewUrls[index] = null;
+    renderItemSelection();
+    updateSubmitAvailability();
+    setStatus(status, `${removedSlot?.label || "Clothing image"} removed.`, "success");
+  });
+
   const selectItemFiles = (files, sourceLabel, replace = true) => {
     const incoming = files.filter((file) => file?.type?.startsWith("image/"));
-    const nextFiles = replace ? incoming : [...selectedItemFiles, ...incoming];
     const maximum = selectedTryOnOption().slots.length;
-    if (nextFiles.length > maximum) {
+    const nextFiles = replace ? incoming.slice(0, maximum) : selectedItemFiles.slice(0, maximum);
+    if (!replace) {
+      incoming.forEach((file) => {
+        if (nextFiles.length >= maximum && nextFiles.every(Boolean)) return;
+        const emptyIndex = nextFiles.findIndex((existingFile) => !existingFile);
+        if (emptyIndex >= 0) nextFiles[emptyIndex] = file;
+        else if (nextFiles.length < maximum) nextFiles.push(file);
+      });
+    }
+    if (incoming.length > maximum || (!replace && selectedItemCount() + incoming.length > maximum)) {
       setStatus(status, `This try-on supports ${maximum} clothing image${maximum === 1 ? "" : "s"}.`, "error");
     }
-    selectedItemFiles = nextFiles.slice(0, maximum);
-    itemPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
-    itemPreviewUrls = selectedItemFiles.map((file) => URL.createObjectURL(file));
+    selectedItemFiles = nextFiles;
+    rebuildItemPreviewUrls();
     renderItemSelection();
     updateSubmitAvailability();
     setStatus(
       status,
-      `${sourceLabel} selected (${selectedItemFiles.length}/${maximum}). Press Generate try-on when ready.`,
+      `${sourceLabel} selected (${selectedItemCount()}/${maximum}). Press Generate try-on when ready.`,
       "success",
     );
   };
@@ -2606,8 +2638,7 @@ function attachHomeFlow(auth) {
     const maximum = selectedTryOnOption().slots.length;
     if (selectedItemFiles.length > maximum) {
       selectedItemFiles = selectedItemFiles.slice(0, maximum);
-      itemPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
-      itemPreviewUrls = selectedItemFiles.map((file) => URL.createObjectURL(file));
+      rebuildItemPreviewUrls();
     }
     renderItemSelection();
     updateSubmitAvailability();
@@ -2719,7 +2750,7 @@ function attachHomeFlow(auth) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     unlockCompletionSound();
-    if (selectedItemFiles.length === 0) {
+    if (selectedItemCount() === 0) {
       setStatus(status, "Upload or take at least one clothing photo before generating.", "error");
       itemUploadInput.focus();
       return;
@@ -2742,9 +2773,12 @@ function attachHomeFlow(auth) {
       }
       showGeneratingPreview();
       await waitForGeneratingPreviewPaint();
-      setStatus(status, `Uploading ${selectedItemFiles.length} clothing image${selectedItemFiles.length === 1 ? "" : "s"}…`);
+      const selectedItems = selectedItemFiles
+        .map((file, index) => ({ file, index }))
+        .filter(({ file }) => file);
+      setStatus(status, `Uploading ${selectedItems.length} clothing image${selectedItems.length === 1 ? "" : "s"}…`);
       const items = [];
-      for (const file of selectedItemFiles) {
+      for (const { file } of selectedItems) {
         items.push(await upload("PRODUCT", file, auth));
       }
       setButtonBusy(submit, true, "Checking item…", "Generate try-on");
@@ -2758,9 +2792,7 @@ function attachHomeFlow(auth) {
             item_asset_ids: items.map((item) => item.asset_id),
             gender: selectedTryonGender() || null,
             tryon_type: selectedTryonType,
-            item_roles: selectedTryOnOption().slots
-              .slice(0, items.length)
-              .map((slot) => slot.key),
+            item_roles: selectedItems.map(({ index }) => selectedTryOnOption().slots[index].key),
             person_asset_id: selectedPersonAssetId,
             sponsored_session_id: sponsoredSession?.session_id || null,
           }),

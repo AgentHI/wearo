@@ -11,6 +11,14 @@ def test_saree_slots_accept_main_image_and_optional_blouse_and_pallu() -> None:
     ) == ("saree", "blouse", "pallu")
 
 
+def test_saree_slots_keep_pallu_role_when_optional_blouse_is_removed() -> None:
+    assert validate_try_on_input(
+        gender="female",
+        tryon_type="SAREE_OUTFIT",
+        item_roles=("saree", "pallu"),
+    ) == ("saree", "pallu")
+
+
 def test_gender_rejects_incompatible_outfit_type() -> None:
     with pytest.raises(ValueError, match="not available"):
         validate_try_on_input(
