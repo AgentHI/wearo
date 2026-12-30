@@ -1505,7 +1505,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .tryon-studio__heading .eyebrow { margin-bottom: .08rem; font-size: .48rem; line-height: .7rem; }
   .tryon-composer--reference .tryon-studio__heading h2 { margin-top: 0; font-size: .9rem; line-height: 1.15; }
   .tryon-composer--reference .tryon-studio__heading > span { padding: .22rem .35rem; font-size: .48rem; white-space: nowrap; }
-  .tryon-composer--reference .tryon-workspace { grid-template-columns: minmax(7.25rem, .72fr) minmax(0, 1.28fr); align-items: start; gap: .45rem; }
+  .tryon-composer--reference .tryon-workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .45rem; }
   .tryon-composer--reference .mobile-preview__canvas { grid-column: 1; grid-row: 1; min-height: 13rem; max-height: none; aspect-ratio: 2 / 3; border-radius: .65rem; }
   .tryon-composer--reference .tryon-placeholder { gap: .12rem; padding: .45rem; }
   .tryon-composer--reference .tryon-placeholder::after { width: 5rem; height: 5rem; }
