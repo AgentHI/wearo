@@ -4428,7 +4428,7 @@ components:
           enum: [male, female, null]
         tryon_type:
           type: string
-          enum: [SINGLE_GARMENT, SAREE_OUTFIT, TOP_BOTTOM, SHIRT_PANTS, KURTA_BOTTOM, JACKET_TROUSERS, DRESS, JEWELLERY]
+          enum: [SINGLE_GARMENT, SAREE_OUTFIT, TOP_BOTTOM, SHIRT_PANTS, KURTA_BOTTOM, KURTA_PAJAMA, SHERWANI_PAJAMA, JACKET_TROUSERS, LEHENGA_OUTFIT, SALWAR_SUIT, DRESS, JEWELLERY]
         item_roles:
           type: array
           maxItems: 3

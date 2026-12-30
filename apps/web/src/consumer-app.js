@@ -47,7 +47,11 @@ const TRY_ON_OPTIONS = [
   { key: "TOP_BOTTOM", label: "Top and bottom", genders: ["female"], slots: [{ key: "top", label: "Top", required: true }, { key: "bottom", label: "Skirt or pants" }] },
   { key: "SHIRT_PANTS", label: "Shirt and pants", genders: ["male"], slots: [{ key: "shirt", label: "Shirt", required: true }, { key: "pants", label: "Pants" }] },
   { key: "KURTA_BOTTOM", label: "Kurta and bottom", genders: ["male"], slots: [{ key: "kurta", label: "Kurta", required: true }, { key: "bottom", label: "Bottom" }] },
+  { key: "KURTA_PAJAMA", label: "Kurta and pajama", genders: ["male"], slots: [{ key: "kurta", label: "Kurta", required: true }, { key: "pajama", label: "Pajama" }] },
+  { key: "SHERWANI_PAJAMA", label: "Sherwani wedding outfit", genders: ["male"], slots: [{ key: "sherwani", label: "Sherwani", required: true }, { key: "pajama", label: "Pajama" }, { key: "stole", label: "Stole" }] },
   { key: "JACKET_TROUSERS", label: "Jacket and trousers", genders: ["male", "female"], slots: [{ key: "jacket", label: "Jacket", required: true }, { key: "trousers", label: "Trousers" }] },
+  { key: "LEHENGA_OUTFIT", label: "Lehenga outfit", genders: ["female"], slots: [{ key: "lehenga", label: "Lehenga", required: true }, { key: "choli", label: "Blouse / choli" }, { key: "dupatta", label: "Dupatta" }] },
+  { key: "SALWAR_SUIT", label: "Salwar suit", genders: ["female"], slots: [{ key: "kameez", label: "Kurta / kameez", required: true }, { key: "salwar", label: "Salwar", }, { key: "dupatta", label: "Dupatta" }] },
   { key: "DRESS", label: "Dress", genders: ["female"], slots: [{ key: "dress", label: "Dress", required: true }] },
   { key: "JEWELLERY", label: "Jewellery", genders: ["male", "female"], slots: [{ key: "jewellery", label: "Jewellery", required: true }] },
 ];

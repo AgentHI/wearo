@@ -1505,7 +1505,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .tryon-studio__heading .eyebrow { margin-bottom: .08rem; font-size: .48rem; line-height: .7rem; }
   .tryon-composer--reference .tryon-studio__heading h2 { margin-top: 0; font-size: .9rem; line-height: 1.15; }
   .tryon-composer--reference .tryon-studio__heading > span { padding: .22rem .35rem; font-size: .48rem; white-space: nowrap; }
-  .tryon-composer--reference .tryon-workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .45rem; }
+  .tryon-composer--reference .tryon-workspace { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .65rem; }
   .tryon-composer--reference .mobile-preview__canvas { grid-column: 1; grid-row: 1; min-height: 13rem; max-height: none; aspect-ratio: 2 / 3; border-radius: .65rem; }
   .tryon-composer--reference .tryon-placeholder { gap: .12rem; padding: .45rem; }
   .tryon-composer--reference .tryon-placeholder::after { width: 5rem; height: 5rem; }
@@ -1533,7 +1533,7 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
   .tryon-composer--reference .tryon-choice-fields .tryon-type-field { gap: .4rem; }
   .tryon-composer--reference .tryon-choice-fields select { min-height: 2rem; font-size: .64rem; }
   .tryon-composer--reference .wearable-picker { grid-template-columns: 1fr; grid-template-rows: auto auto; align-items: center; gap: .45rem; padding: .55rem; border-radius: .7rem; }
-  .tryon-composer--reference .wearable-picker__previews { grid-column: 1; grid-row: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; }
+  .tryon-composer--reference .wearable-picker__previews { grid-column: 1; grid-row: 1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; padding: .25rem; border-radius: .55rem; background: white; }
   .tryon-composer--reference .wearable-picker__preview { display: grid; min-height: 3.8rem; aspect-ratio: 1; grid-template-columns: 1fr; grid-template-rows: 1fr; align-items: center; justify-items: center; padding: 0; border: 1px solid rgb(92 11 80 / 14%); border-radius: .5rem; background: #f8eaf6; }
   .tryon-composer--reference .wearable-picker__preview img,
   .tryon-composer--reference .wearable-picker__preview.is-filled img { position: absolute; width: 100%; height: 100%; grid-column: 1; grid-row: 1; object-fit: contain; }

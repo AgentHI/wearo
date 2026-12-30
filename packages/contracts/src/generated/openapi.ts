@@ -1339,7 +1339,7 @@ export interface components {
             /** @enum {string} */
             gender?: "male" | "female" | null;
             /** @enum {string} */
-            tryon_type?: "SINGLE_GARMENT" | "SAREE_OUTFIT" | "TOP_BOTTOM" | "SHIRT_PANTS" | "KURTA_BOTTOM" | "JACKET_TROUSERS" | "DRESS" | "JEWELLERY";
+            tryon_type?: "SINGLE_GARMENT" | "SAREE_OUTFIT" | "TOP_BOTTOM" | "SHIRT_PANTS" | "KURTA_BOTTOM" | "KURTA_PAJAMA" | "SHERWANI_PAJAMA" | "JACKET_TROUSERS" | "LEHENGA_OUTFIT" | "SALWAR_SUIT" | "DRESS" | "JEWELLERY";
             item_roles?: string[];
             /** Format: uuid */
             person_asset_id: string;

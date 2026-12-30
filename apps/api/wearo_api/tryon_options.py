@@ -57,10 +57,46 @@ TRY_ON_OPTIONS: tuple[TryOnOption, ...] = (
         (TryOnSlot("kurta", "Kurta", True), TryOnSlot("bottom", "Bottom")),
     ),
     TryOnOption(
+        "KURTA_PAJAMA",
+        "Kurta and pajama",
+        ("male",),
+        (TryOnSlot("kurta", "Kurta", True), TryOnSlot("pajama", "Pajama")),
+    ),
+    TryOnOption(
+        "SHERWANI_PAJAMA",
+        "Sherwani wedding outfit",
+        ("male",),
+        (
+            TryOnSlot("sherwani", "Sherwani", True),
+            TryOnSlot("pajama", "Pajama"),
+            TryOnSlot("stole", "Stole"),
+        ),
+    ),
+    TryOnOption(
         "JACKET_TROUSERS",
         "Jacket and trousers",
         ("male", "female"),
         (TryOnSlot("jacket", "Jacket", True), TryOnSlot("trousers", "Trousers")),
+    ),
+    TryOnOption(
+        "LEHENGA_OUTFIT",
+        "Lehenga outfit",
+        ("female",),
+        (
+            TryOnSlot("lehenga", "Lehenga", True),
+            TryOnSlot("choli", "Blouse / choli"),
+            TryOnSlot("dupatta", "Dupatta"),
+        ),
+    ),
+    TryOnOption(
+        "SALWAR_SUIT",
+        "Salwar suit",
+        ("female",),
+        (
+            TryOnSlot("kameez", "Kurta / kameez", True),
+            TryOnSlot("salwar", "Salwar"),
+            TryOnSlot("dupatta", "Dupatta"),
+        ),
     ),
     TryOnOption(
         "DRESS",
@@ -93,7 +129,9 @@ def validate_try_on_input(
     if not 1 <= len(item_roles) <= len(option.slots):
         raise ValueError("Upload the main image and any optional images for this try-on.")
     available_roles = {slot.key for slot in option.slots}
-    if len(set(item_roles)) != len(item_roles) or any(role not in available_roles for role in item_roles):
+    if len(set(item_roles)) != len(item_roles) or any(
+        role not in available_roles for role in item_roles
+    ):
         raise ValueError("Upload clothing images in the displayed slot order.")
     required_roles = {slot.key for slot in option.slots if slot.required}
     if not required_roles.issubset(item_roles):
