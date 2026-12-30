@@ -2142,7 +2142,7 @@ function attachHomeFlow(auth) {
   const homeCaption = document.querySelector("#home-caption");
   let itemPreviewUrls = [];
   let selectedItemFiles = [];
-  let selectedItemIndex = null;
+  let selectedItemIndex = 0;
   let selectedTryonType = "SINGLE_GARMENT";
   let generationActive = false;
   let activeRenderId = null;
@@ -2657,7 +2657,7 @@ function attachHomeFlow(auth) {
       setStatus(status, `This try-on supports ${maximum} clothing image${maximum === 1 ? "" : "s"}.`, "error");
     }
     selectedItemFiles = nextFiles;
-    if (replace) selectedItemIndex = null;
+    if (replace) selectedItemIndex = maximum > 0 ? 0 : null;
     rebuildItemPreviewUrls();
     renderItemSelection();
     updateSubmitAvailability();
@@ -2674,7 +2674,7 @@ function attachHomeFlow(auth) {
       selectedItemFiles = selectedItemFiles.slice(0, maximum);
       rebuildItemPreviewUrls();
     }
-    if (selectedItemIndex !== null && selectedItemIndex >= maximum) selectedItemIndex = null;
+    if (selectedItemIndex === null || selectedItemIndex >= maximum) selectedItemIndex = maximum > 0 ? 0 : null;
     renderItemSelection();
     updateSubmitAvailability();
   };
