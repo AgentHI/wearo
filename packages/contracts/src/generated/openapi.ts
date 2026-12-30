@@ -1333,7 +1333,13 @@ export interface components {
         };
         QuoteRequest: {
             /** Format: uuid */
-            item_asset_id: string;
+            item_asset_id?: string;
+            /** Format: uuid */
+            item_asset_ids?: string[];
+            /** Format: uuid */
+            person_asset_id: string;
+            /** Format: uuid */
+            sponsored_session_id?: string | null;
         };
         Quote: {
             /** Format: uuid */

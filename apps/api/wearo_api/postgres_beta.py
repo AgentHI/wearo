@@ -670,6 +670,24 @@ class PostgresQuoteStore:
                     "principal": quote.principal_id,
                 },
             )
+            for ordinal, item_asset_id in enumerate(
+                quote.item_asset_ids or (quote.item_asset_id,), start=1
+            ):
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO render_quote_items
+                            (quote_id, account_id, item_asset_id, ordinal)
+                        VALUES (:quote, :account, :item_asset, :ordinal)
+                        """
+                    ),
+                    {
+                        "quote": quote.quote_id,
+                        "account": quote.account_id,
+                        "item_asset": item_asset_id,
+                        "ordinal": ordinal,
+                    },
+                )
 
 
 def decimal_or_none(value: float | None) -> Decimal | None:

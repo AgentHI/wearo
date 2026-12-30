@@ -365,10 +365,11 @@ function homeView() {
           </div>
           <div class="wearable-picker">
             <span id="item-thumb" class="wearable-picker__thumb" aria-hidden="true">＋</span>
-            <strong>Add wearable</strong>
-            <small>Shirt, saree, blouse, necklace, earrings, or another wearable</small>
+            <strong>Add clothing</strong>
+            <small>Add up to 3 clothing images, such as a shirt and pants or a saree and blouse</small>
+            <div id="item-previews" class="wearable-picker__previews" aria-live="polite"></div>
             <div class="wearable-source-actions">
-              <label class="wearable-source"><span aria-hidden="true">↑</span> Upload image<input name="item_upload" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+              <label class="wearable-source"><span aria-hidden="true">↑</span> Upload images<input name="item_upload" type="file" accept="image/jpeg,image/png,image/webp" multiple /></label>
               <button id="open-camera" class="wearable-source wearable-source--camera" type="button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4 16 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h3l1.5-3z"/><circle cx="12" cy="13" r="3.5"/></svg>Take photo</button>
             </div>
           </div>
@@ -2095,6 +2096,7 @@ function attachHomeFlow(auth) {
   const capturePhotoButton = document.querySelector("#capture-photo");
   const closeCameraButton = document.querySelector("#close-camera");
   const itemThumb = document.querySelector("#item-thumb");
+  const itemPreviews = document.querySelector("#item-previews");
   const personPhotoSelector = document.querySelector("#person-photo-selector");
   const photoPickerDialog = document.querySelector("#photo-picker-dialog");
   const openPhotoPickerButton = document.querySelector("#open-photo-picker");
@@ -2113,8 +2115,9 @@ function attachHomeFlow(auth) {
   const allowanceRefresh = document.querySelector("#refresh-allowance");
   const buyMoreTryOns = document.querySelector("#buy-more-tryons");
   const homeCaption = document.querySelector("#home-caption");
-  let itemPreviewUrl = null;
-  let selectedItemFile = null;
+  const MAX_CLOTHING_IMAGES = 3;
+  let itemPreviewUrls = [];
+  let selectedItemFiles = [];
   let generationActive = false;
   let activeRenderId = null;
   let selectedPersonAssetId = null;
@@ -2146,7 +2149,7 @@ function attachHomeFlow(auth) {
     submit.disabled = Boolean(
       generationActive
       || !businessTryOnsAllowed
-      || !selectedItemFile
+      || selectedItemFiles.length === 0
       || !selectedPersonAssetId
       || sponsoredLimitReached
       || (!sponsoredSession && personalTryOnsRemaining === 0),
@@ -2537,13 +2540,29 @@ function attachHomeFlow(auth) {
     throw new Error("Generation did not finish within 5 minutes. Please try again.");
   };
 
-  const selectItemFile = (file, sourceLabel) => {
-    selectedItemFile = file;
-    if (itemPreviewUrl) URL.revokeObjectURL(itemPreviewUrl);
-    itemPreviewUrl = URL.createObjectURL(file);
-    itemThumb.innerHTML = `<img src="${itemPreviewUrl}" alt="Selected wearable" />`;
+  const selectItemFiles = (files, sourceLabel, replace = true) => {
+    const incoming = files.filter((file) => file?.type?.startsWith("image/"));
+    const nextFiles = replace ? incoming : [...selectedItemFiles, ...incoming];
+    if (nextFiles.length > MAX_CLOTHING_IMAGES) {
+      setStatus(status, "Choose up to 3 clothing images per try-on.", "error");
+    }
+    selectedItemFiles = nextFiles.slice(0, MAX_CLOTHING_IMAGES);
+    itemPreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+    itemPreviewUrls = selectedItemFiles.map((file) => URL.createObjectURL(file));
+    itemThumb.innerHTML = selectedItemFiles.length
+      ? `<img src="${itemPreviewUrls[0]}" alt="Selected clothing" />`
+      : "＋";
+    itemPreviews.innerHTML = selectedItemFiles.map((file, index) => `
+      <span class="wearable-picker__preview">
+        <img src="${itemPreviewUrls[index]}" alt="${escapeHtml(file.name || `Clothing ${index + 1}`)}" />
+        <small>${index + 1}</small>
+      </span>`).join("");
     updateSubmitAvailability();
-    setStatus(status, `${sourceLabel} selected. Press Generate try-on when ready.`, "success");
+    setStatus(
+      status,
+      `${sourceLabel} selected (${selectedItemFiles.length}/${MAX_CLOTHING_IMAGES}). Press Generate try-on when ready.`,
+      "success",
+    );
   };
 
   const loadSmartAdItem = async () => {
@@ -2559,10 +2578,9 @@ function attachHomeFlow(auth) {
       const image = await response.blob();
       if (!image.type.startsWith("image/")) throw new Error("This collection image is unavailable.");
       const extension = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
-      selectItemFile(
+      selectItemFiles([
         new File([image], `smart-ad-collection.${extension}`, { type: image.type }),
-        "SmartAds collection",
-      );
+      ], "SmartAds collection");
       if (sponsoredSession?.try_ons_remaining <= 0) {
         setStatus(
           status,
@@ -2588,7 +2606,7 @@ function attachHomeFlow(auth) {
       const image = await response.blob();
       if (!image.type.startsWith("image/")) throw new Error("This saved design is unavailable.");
       const extension = image.type === "image/png" ? "png" : image.type === "image/webp" ? "webp" : "jpg";
-      selectItemFile(new File([image], `wearo-design.${extension}`, { type: image.type }), "Saved design");
+      selectItemFiles([new File([image], `wearo-design.${extension}`, { type: image.type })], "Saved design");
       const url = new URL(window.location.href);
       url.searchParams.delete("design_asset");
       window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
@@ -2598,8 +2616,9 @@ function attachHomeFlow(auth) {
   };
 
   itemUploadInput.addEventListener("change", () => {
-    const file = itemUploadInput.files?.[0];
-    if (file) selectItemFile(file, "Wearable image");
+    const files = Array.from(itemUploadInput.files || []);
+    if (files.length) selectItemFiles(files, "Clothing images");
+    itemUploadInput.value = "";
   });
 
   const itemCamera = attachCameraCapture({
@@ -2609,8 +2628,7 @@ function attachHomeFlow(auth) {
     captureButton: capturePhotoButton,
     closeButton: closeCameraButton,
     onCapture: (file) => {
-      itemUploadInput.value = "";
-      selectItemFile(file, "Camera photo");
+      selectItemFiles([file], "Camera photo", false);
     },
   });
   openCameraButton.addEventListener("click", () => itemCamera.open());
@@ -2642,8 +2660,8 @@ function attachHomeFlow(auth) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     unlockCompletionSound();
-    if (!selectedItemFile) {
-      setStatus(status, "Upload or take a wearable photo before generating.", "error");
+    if (selectedItemFiles.length === 0) {
+      setStatus(status, "Upload or take at least one clothing photo before generating.", "error");
       itemUploadInput.focus();
       return;
     }
@@ -2665,8 +2683,11 @@ function attachHomeFlow(auth) {
       }
       showGeneratingPreview();
       await waitForGeneratingPreviewPaint();
-      setStatus(status, "Uploading your wearable item…");
-      const item = await upload("PRODUCT", selectedItemFile, auth);
+      setStatus(status, `Uploading ${selectedItemFiles.length} clothing image${selectedItemFiles.length === 1 ? "" : "s"}…`);
+      const items = [];
+      for (const file of selectedItemFiles) {
+        items.push(await upload("PRODUCT", file, auth));
+      }
       setButtonBusy(submit, true, "Checking item…", "Generate try-on");
       setStatus(status, "Understanding the uploaded item…");
       const quote = await api(
@@ -2675,7 +2696,7 @@ function attachHomeFlow(auth) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            item_asset_id: item.asset_id,
+            item_asset_ids: items.map((item) => item.asset_id),
             person_asset_id: selectedPersonAssetId,
             sponsored_session_id: sponsoredSession?.session_id || null,
           }),

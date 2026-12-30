@@ -101,7 +101,10 @@ class _CostLabProductionAdapter:
             plan_runware_jewellery_references,
         )
 
-        reference_images = [request.person_image, request.item_image]
+        reference_images = [
+            request.person_image,
+            *(image for image, _mime in request.clothing_images),
+        ]
         prompt = (
             _benchmark_prompt("JEWELLERY")
             if request.product_kind == "JEWELLERY"

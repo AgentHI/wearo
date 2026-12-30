@@ -116,7 +116,13 @@ class DurableRenderWorker:
             person, person_mime = self.media.read_prepared(
                 job.person_asset_id, job.account_id, "PERSON"
             )
-            item, item_mime = self.media.read_prepared(job.item_asset_id, job.account_id, "GARMENT")
+            item_assets = job.item_asset_ids or (job.item_asset_id,)
+            items = tuple(
+                self.media.read_prepared(asset_id, job.account_id, "GARMENT")
+                for asset_id in item_assets
+            )
+            item_images = tuple(item[0] for item in items)
+            item_mimes = tuple(item[1] for item in items)
             response: RenderResponse | None = None
             selected_route = None
             routes = job.ordered_routes
@@ -141,10 +147,12 @@ class DurableRenderWorker:
                     response = provider.render(
                         RenderRequest(
                             person,
-                            item,
+                            item_images[0],
                             person_mime,
-                            item_mime,
+                            item_mimes[0],
                             "APPAREL",
+                            item_images=item_images,
+                            item_mimes=item_mimes,
                             on_partial=lambda image, mime, _index: (
                                 self.media.store_progressive_preview(
                                     job.job_id,
@@ -194,7 +202,7 @@ class DurableRenderWorker:
                 return WorkerOutcome(True, failed)
             quality_bypassed = not self.enforce_quality_gate
             decision = (
-                self.quality.evaluate(person, item, response.image)
+                self.quality.evaluate(person, item_images[0], response.image)
                 if self.enforce_quality_gate
                 else QualityDecision(True, False, ())
             )

@@ -45,6 +45,7 @@ class DurableRenderJob:
     route_candidates: tuple[ModelRoute, ...] = ()
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    item_asset_ids: tuple[UUID, ...] = ()
 
     @property
     def ordered_routes(self) -> tuple[ModelRoute, ...]:
@@ -144,6 +145,12 @@ def _job_from_row(row: RowMapping) -> DurableRenderJob:
         for route in raw_routes
         if isinstance(route, dict)
     )
+    raw_items = row.get("item_asset_ids") or []
+    if isinstance(raw_items, str):
+        raw_items = json.loads(raw_items)
+    item_asset_ids = tuple(UUID(str(item)) for item in raw_items if item)
+    if not item_asset_ids and row.get("item_asset_id") is not None:
+        item_asset_ids = (row["item_asset_id"],)
     return DurableRenderJob(
         job_id=row["job_id"],
         quote_id=row["quote_id"],
@@ -152,6 +159,7 @@ def _job_from_row(row: RowMapping) -> DurableRenderJob:
         status=row["status"],
         person_asset_id=row["person_asset_id"],
         item_asset_id=row["item_asset_id"],
+        item_asset_ids=item_asset_ids,
         result_asset_id=row["result_asset_id"],
         error_code=row["error_code"],
         provider_request_id=row["provider_request_id"],
@@ -175,6 +183,14 @@ JOB_SELECT = """
         j.status,
         q.person_asset_id,
         q.item_asset_id,
+        COALESCE(
+            (
+                SELECT json_agg(items.item_asset_id ORDER BY items.ordinal)
+                FROM render_quote_items AS items
+                WHERE items.quote_id = q.quote_id
+            ),
+            json_build_array(q.item_asset_id)
+        ) AS item_asset_ids,
         r.result_asset_id,
         j.error_code,
         r.provider_request_id,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -50,6 +50,7 @@ class BetaRenderQuote:
     age_range: AgeRange = "unknown"
     estimated_age: int | None = None
     fallback_routes: tuple[ModelRoute, ...] = ()
+    item_asset_ids: tuple[UUID, ...] = ()
 
     @property
     def route_candidates(self) -> tuple[ModelRoute, ...]:
@@ -120,9 +121,11 @@ class BetaRenderPreflightService:
         account_id: UUID,
         principal_id: UUID,
         person_asset_id: UUID,
-        item_asset_id: UUID,
-        person_image: bytes,
-        item_image: bytes,
+        item_asset_id: UUID | None = None,
+        person_image: bytes = b"",
+        item_image: bytes | None = None,
+        item_asset_ids: Sequence[UUID] | None = None,
+        item_images: Sequence[bytes] | None = None,
         merchant_attributes: Mapping[str, object] | None = None,
         product_price_minor: int | None = None,
         product_currency: str | None = None,
@@ -147,15 +150,32 @@ class BetaRenderPreflightService:
             )
         except (ProfileError, ConsentError) as error:
             raise RenderPreflightError("PROFILE_OR_CONSENT_REQUIRED", str(error)) from None
-        result = self.images.validate(
-            person_image,
-            item_image,
-            merchant_attributes=merchant_attributes,
-            price_minor=product_price_minor,
-            currency=product_currency,
+        asset_ids = tuple(item_asset_ids or ((item_asset_id,) if item_asset_id else ()))
+        images = tuple(item_images or ((item_image,) if item_image is not None else ()))
+        if not 1 <= len(asset_ids) <= 3 or len(asset_ids) != len(images):
+            raise RenderPreflightError(
+                "ITEM_COUNT_INVALID", "Add between one and three clothing images."
+            )
+        results = tuple(
+            self.images.validate(
+                person_image,
+                image,
+                merchant_attributes=merchant_attributes,
+                price_minor=product_price_minor,
+                currency=product_currency,
+            )
+            for image in images
         )
+        result = results[0]
         if not result.accepted:
             raise RenderPreflightError(result.code, result.message)
+        if any(not item_result.accepted for item_result in results[1:]):
+            failed = next(item_result for item_result in results[1:] if not item_result.accepted)
+            raise RenderPreflightError(failed.code, failed.message)
+        if any(item_result.item_kind != result.item_kind for item_result in results[1:]):
+            raise RenderPreflightError(
+                "ITEM_KIND_MISMATCH", "Upload clothing items from the same wearable category."
+            )
         remaining = (
             sponsored_remaining
             if bypass_free_allowance and sponsored_remaining is not None
@@ -190,7 +210,8 @@ class BetaRenderPreflightService:
             profile_id=profile.profile_id,
             person_asset_id=selected_image.asset_id,
             consent_id=selected_image.consent_id,
-            item_asset_id=item_asset_id,
+            item_asset_id=asset_ids[0],
+            item_asset_ids=asset_ids,
             route=route,
             remaining_before=remaining,
             expires_at=current + timedelta(minutes=10),

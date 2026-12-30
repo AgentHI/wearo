@@ -4417,8 +4417,21 @@ components:
         item_asset_id:
           type: string
           format: uuid
+        item_asset_ids:
+          type: array
+          maxItems: 3
+          items:
+            type: string
+            format: uuid
+        person_asset_id:
+          type: string
+          format: uuid
+        sponsored_session_id:
+          type: string
+          format: uuid
+          nullable: true
       required:
-      - item_asset_id
+      - person_asset_id
       additionalProperties: false
     Quote:
       type: object

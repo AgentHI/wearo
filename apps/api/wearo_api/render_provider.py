@@ -65,9 +65,10 @@ APPAREL_ACCESSORY_PRESERVATION_PROMPT = (
     "exact visible object inventory and styling state from PERSON IMAGE 1. Keep the head, face, "
     "ears, neck, wrists, hands, and every uncovered body region exactly as shown in IMAGE 1. Do "
     "not introduce any new object, adornment, decoration, accessory, or styling element. Do not "
-    "remove, replace, move, resize, or redesign any existing non-garment object. Treat IMAGE 2 "
-    "only as a garment-design reference; ignore and never transfer its person, mannequin, body, "
-    "styling, props, background, or any non-garment object. Change only the target clothing and "
+    "remove, replace, move, resize, or redesign any existing non-garment object. Treat the "
+    "clothing reference images only as garment-design references; ignore and never transfer "
+    "their people, mannequins, bodies, styling, props, backgrounds, or non-garment objects. "
+    "Change only the target clothing and "
     "its physically necessary boundary and occlusion pixels."
 )
 
@@ -80,17 +81,18 @@ APPAREL_ACCESSORY_NEGATIVE_PROMPT = (
 )
 
 APPAREL_TRYON_PROMPT = (
-    "APPAREL TRY-ON — CATEGORY IS FIXED AS CLOTHING. Use exactly two images. IMAGE 1 is the "
-    "immutable person photograph and fixed output canvas. IMAGE 2 supplies only the target "
-    "garment's design. Extract exactly one garment from IMAGE 2 and discard every other visual "
-    "element from that reference. Replace only the corresponding clothing region in IMAGE 1; "
+    "APPAREL TRY-ON — CATEGORY IS FIXED AS CLOTHING. Use the first image as the immutable person "
+    "photograph and fixed output canvas. Every following image supplies one target garment "
+    "design; combine the clothing items into one complete outfit and discard every other visual "
+    "element from those references. Extract exactly one garment from each clothing reference. "
+    "Replace only the corresponding clothing regions in the person image; "
     "modify only pixels necessary for the wearable plus the minimum boundary and occlusion pixels "
     "needed for a realistic fit. Do not edit the face or recreate the body. Keep IMAGE 1's exact "
     "person, expression, body structure, pose, hands, uncovered skin, existing non-garment "
     "objects, background, lighting, camera angle, original composition and aspect ratio unchanged. "
     "Fit the garment around the unchanged body with natural folds, drape, contact shadows, and "
-    "occlusion; never reshape the body to fit the garment. IMAGE 2 is the authoritative product "
-    "appearance. "
+    "occlusion; never reshape the body to fit the garment. Each clothing reference supplies "
+    "authoritative product appearance information. "
     "Preserve its exact garment type and construction, colour and colour placement, fabric, weave, "
     "knit, grain, texture, thickness, opacity, sheen, pattern scale, print, embroidery, stitching, "
     "seams, hems, buttons, pockets, neckline, sleeves, distressing, wash, branding, and visible "
@@ -203,6 +205,14 @@ class RenderRequest:
     quality: RenderQuality = RenderQuality.HIGH
     job_id: str | None = None
     product_kind: str | None = None
+    item_images: tuple[bytes, ...] = ()
+    item_mimes: tuple[str, ...] = ()
+
+    @property
+    def clothing_images(self) -> tuple[tuple[bytes, str], ...]:
+        if self.item_images:
+            return tuple(zip(self.item_images, self.item_mimes, strict=True))
+        return ((self.item_image, self.item_mime),)
 
 
 @dataclass(frozen=True)
@@ -290,7 +300,9 @@ class VertexTryOnAdapter:
         if request.capability != "APPAREL":
             raise ProviderError("CAPABILITY_UNSUPPORTED", retryable=False)
         person_image, person_mime = self._provider_image(request.person_image, request.person_mime)
-        item_image, item_mime = self._provider_image(request.item_image, request.item_mime)
+        product_images = [
+            self._provider_image(image, mime) for image, mime in request.clothing_images
+        ]
         payload: dict[str, object] = {
             "instances": [
                 {
@@ -303,10 +315,11 @@ class VertexTryOnAdapter:
                     "productImages": [
                         {
                             "image": {
-                                "bytesBase64Encoded": base64.b64encode(item_image).decode(),
-                                "mimeType": item_mime,
+                                "bytesBase64Encoded": base64.b64encode(image).decode(),
+                                "mimeType": mime,
                             }
                         }
+                        for image, mime in product_images
                     ],
                 }
             ],
@@ -436,7 +449,13 @@ class OpenAIImageEditAdapter:
         if request.capability != "APPAREL":
             raise ProviderError("CAPABILITY_UNSUPPORTED", retryable=False)
         person = self._provider_file("person", request.person_image, request.person_mime)
-        item = self._provider_file("item", request.item_image, request.item_mime)
+        clothing_images = request.clothing_images
+        items = [
+            self._provider_file(
+                "item" if len(clothing_images) == 1 else f"item-{index + 1}", image, mime
+            )
+            for index, (image, mime) in enumerate(clothing_images)
+        ]
         fields = {
             "model": self.model,
             "prompt": self.prompt,
@@ -482,7 +501,7 @@ class OpenAIImageEditAdapter:
                     response = self.transport.post_multipart_stream(
                         self.endpoint,
                         fields,
-                        [person, item],
+                        [person, *items],
                         {"Authorization": f"Bearer {self.api_key}"},
                         timeout,
                         on_event,
@@ -491,7 +510,7 @@ class OpenAIImageEditAdapter:
                     response = self.transport.post_multipart(
                         self.endpoint,
                         fields,
-                        [person, item],
+                        [person, *items],
                         {"Authorization": f"Bearer {self.api_key}"},
                         timeout,
                     )
@@ -767,7 +786,10 @@ class BytePlusImageGenerationAdapter:
             "prompt": self.prompt,
             "image": [
                 self._data_url(request.person_image, request.person_mime),
-                self._data_url(request.item_image, request.item_mime),
+                *[
+                    self._data_url(image, mime)
+                    for image, mime in request.clothing_images
+                ],
             ],
             "response_format": "b64_json",
             "watermark": False,

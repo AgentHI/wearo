@@ -151,6 +151,23 @@ def test_valid_quote_captures_approved_route_allowance_and_limitation() -> None:
     assert "not a sizing" in result.limitation and quotes.items == [result]
 
 
+def test_quote_preserves_three_ordered_wearable_assets() -> None:
+    service, _quotes, account, principal, person_asset_id = setup()
+    assets = (uuid4(), uuid4(), uuid4())
+    result = service.quote(
+        account_id=account,
+        principal_id=principal,
+        person_asset_id=person_asset_id,
+        item_asset_ids=assets,
+        person_image=b"person",
+        item_images=(b"shirt", b"pants", b"blouse"),
+        now=NOW,
+    )
+
+    assert result.item_asset_id == assets[0]
+    assert result.item_asset_ids == assets
+
+
 def test_quote_snapshots_routes_in_priority_order() -> None:
     service, _quotes, account, principal, person_asset_id = setup()
     primary = ModelRoute("BYTEPLUS", "model-a", "ap-southeast-1", "APPAREL", True, 1)

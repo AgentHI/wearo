@@ -29,6 +29,7 @@ class RenderJob:
     failure_code: str | None = None
     provider_request_id: str | None = None
     quality_reasons: tuple[str, ...] = ()
+    item_asset_ids: tuple[UUID, ...] = ()
 
 
 class JobStore(Protocol):
@@ -136,11 +137,22 @@ class RenderWorker:
             return latest
         try:
             person, person_mime = self.media.read_owned(job.person_asset_id, job.account_id)
-            item, item_mime = self.media.read_owned(job.item_asset_id, job.account_id)
-            response = self.provider.render(
-                RenderRequest(person, item, person_mime, item_mime, "APPAREL")
+            item_assets = job.item_asset_ids or (job.item_asset_id,)
+            items = tuple(
+                self.media.read_owned(asset_id, job.account_id) for asset_id in item_assets
             )
-            decision = self.quality.evaluate(person, item, response.image)
+            response = self.provider.render(
+                RenderRequest(
+                    person,
+                    items[0][0],
+                    person_mime,
+                    items[0][1],
+                    "APPAREL",
+                    item_images=tuple(item[0] for item in items),
+                    item_mimes=tuple(item[1] for item in items),
+                )
+            )
+            decision = self.quality.evaluate(person, items[0][0], response.image)
             if not decision.accepted:
                 return self._fail(processing, "QUALITY_REJECTED", decision.reasons, current)
             watermarked, watermarked_type = apply_generated_image_watermark(

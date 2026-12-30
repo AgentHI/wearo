@@ -536,7 +536,8 @@ class ConsumerMeasurementBody(BaseModel):
 class QuoteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    item_asset_id: UUID
+    item_asset_id: UUID | None = None
+    item_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
     person_asset_id: UUID
     sponsored_session_id: UUID | None = None
 
@@ -4659,8 +4660,16 @@ def create_app(
         person_image, _ = container.media.read_prepared(
             selected_image.asset_id, session.account_id, "PERSON"
         )
-        item_image, _ = container.media.read_prepared(
-            body.item_asset_id, session.account_id, "GARMENT"
+        item_asset_ids = tuple(
+            body.item_asset_ids or ([body.item_asset_id] if body.item_asset_id else [])
+        )
+        if not 1 <= len(item_asset_ids) <= 3:
+            raise ApiProblem(
+                422, "ITEM_COUNT_INVALID", "Add between one and three clothing images."
+            )
+        item_images = tuple(
+            container.media.read_prepared(asset_id, session.account_id, "GARMENT")[0]
+            for asset_id in item_asset_ids
         )
         sponsored_remaining = None
         if body.sponsored_session_id is not None:
@@ -4679,9 +4688,9 @@ def create_app(
             account_id=session.account_id,
             principal_id=session.principal_id,
             person_asset_id=selected_image.asset_id,
-            item_asset_id=body.item_asset_id,
             person_image=person_image,
-            item_image=item_image,
+            item_asset_ids=item_asset_ids,
+            item_images=item_images,
             bypass_free_allowance=body.sponsored_session_id is not None,
             sponsored_remaining=sponsored_remaining,
             purchased_remaining=purchased_remaining,

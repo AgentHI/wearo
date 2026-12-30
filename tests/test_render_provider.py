@@ -215,6 +215,32 @@ def test_openai_request_uses_two_references_and_records_provenance() -> None:
     assert partials == []
 
 
+def test_openai_request_preserves_three_ordered_clothing_references() -> None:
+    transport = MultipartTransport([openai_success()])
+    adapter = OpenAIImageEditAdapter(transport, api_key="secret-key")
+    original = request()
+    adapter.render(
+        RenderRequest(
+            original.person_image,
+            original.item_image,
+            original.person_mime,
+            original.item_mime,
+            original.capability,
+            item_images=(b"shirt", b"pants", b"blouse"),
+            item_mimes=("image/png", "image/jpeg", "image/webp"),
+        )
+    )
+
+    files = transport.calls[0][2]
+    assert [file.filename for file in files] == [
+        "person.jpg",
+        "item-1.png",
+        "item-2.jpg",
+        "item-3.webp",
+    ]
+    assert [file.content for file in files[1:]] == [b"shirt", b"pants", b"blouse"]
+
+
 def test_openai_design_request_preserves_three_ordered_reference_inputs() -> None:
     transport = MultipartTransport([openai_success()])
     result = OpenAIImageDesignAdapter(
