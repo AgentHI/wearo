@@ -712,8 +712,8 @@ function designsView() {
       </label>
       <div id="design-customization" class="profile-photo-grid"></div>
       <p id="design-presentation-note" class="field-help"></p>
-      <button id="create-design" class="button button--primary button--full" type="submit" data-design-mode="STANDARD">Create design · 1 credit</button>
-      <button id="create-blouse-varieties" class="button button--quiet button--full" type="submit" data-design-mode="BLOUSE_VARIETIES">Explore all blouse varieties · 1 credit</button>
+      <button id="create-design" class="button button--primary button--full" type="submit" data-design-mode="STANDARD">Create design</button>
+      <button id="create-blouse-varieties" class="button button--quiet button--full" type="submit" data-design-mode="BLOUSE_VARIETIES">Explore all blouse varieties</button>
       <p id="design-status" class="form-status status-panel" role="status" aria-live="polite"></p>
     </form>
     <section class="design-library-section" aria-labelledby="saved-designs-title">
@@ -743,7 +743,7 @@ function attachDesignsFlow(auth) {
       minimumPhotos: 0,
       fields: ["neck", "sleeves", "embroidery"],
       placeholder: "For example: turn this into a festive blouse that complements the saree border",
-      presentationNote: "Saree and blouse photos are optional. Add either photo, both, or neither. Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved full-body or close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
+      presentationNote: "Saree and blouse photos are optional. Add either photo, both, or neither. Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design, while applying your brief and selected options throughout. If you have a saved full-body or close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
     },
     LEHENGA: {
       references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],
@@ -777,11 +777,9 @@ function attachDesignsFlow(auth) {
     ? Math.max(selectedReferences().length, 1)
     : 3;
   const creditLabel = (designMode) => {
-    const cost = creditCost();
-    const suffix = `${cost} credit${cost === 1 ? "" : "s"}`;
     return designMode === "BLOUSE_VARIETIES"
-      ? `Explore all blouse varieties · ${suffix}`
-      : `Create design · ${suffix}`;
+      ? "Explore all blouse varieties"
+      : "Create design";
   };
   const updateCreditUi = () => {
     const cost = creditCost();
@@ -901,18 +899,16 @@ function attachDesignsFlow(auth) {
     setStatus(status, "Uploading your private design photos…");
     try {
       const uploaded = await Promise.all(selected.map(({ file }) => upload("DESIGN_REFERENCE", file, auth)));
-      const customization = designMode === "BLOUSE_VARIETIES"
-        ? {}
-        : Object.fromEntries(
-          configuration().fields.map((name) => [name, form.elements[name].value.trim()]).filter(([, value]) => value),
-        );
+      const customization = Object.fromEntries(
+        configuration().fields.map((name) => [name, form.elements[name].value.trim()]).filter(([, value]) => value),
+      );
       const design = await api("/me/designs", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           category: category.value,
           design_mode: designMode,
-          prompt: designMode === "BLOUSE_VARIETIES" ? "" : form.elements.prompt.value.trim(),
+          prompt: form.elements.prompt.value.trim(),
           customization,
           reference_asset_ids: uploaded.map((asset) => asset.asset_id),
           reference_roles: selected.map(({ role }) => role),

@@ -131,9 +131,8 @@ def compile_design_prompt(
         raise ConsumerDesignError(
             "INVALID_DESIGN_MODE", "Explore all varieties is available for blouse designs only."
         )
-    # Variety exploration is deliberately independent of the optional brief and controls.
-    clean_prompt = "" if design_mode == "BLOUSE_VARIETIES" else prompt.strip()
-    effective_customization = {} if design_mode == "BLOUSE_VARIETIES" else customization
+    clean_prompt = prompt.strip()
+    effective_customization = customization
     blouse_reference_roles = (
         tuple(reference_roles) if reference_roles is not None else ("SAREE", "BLOUSE")
     )
@@ -173,11 +172,7 @@ def compile_design_prompt(
                         if blouse_reference_roles
                         else "Use a cohesive Indian blouse material palette and construction language across every tile."
                     ),
-                    (
-                        f"Show six distinct, wearable blouse variations that all complement the same {blouse_reference_description}. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back."
-                        if blouse_reference_roles
-                        else "Show six distinct, wearable blouse variations that follow the written design request and selected options. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back."
-                    ),
+                    f"Show six distinct, wearable blouse variations that all complement the same {blouse_reference_description}. Apply the user's design request and selected customization options as the shared colour, material, embroidery, and styling direction across all six tiles, while varying the construction as named below. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back.",
                     "Make the captions clearly legible, correctly paired with their tile, and limited to the specified name and detail line. Each tile should prominently show the requested blouse design; use a front three-quarter view and include a small, clear back or sleeve-detail inset when it helps show the construction.",
                     "Use a polished warm-studio fashion-photo look. Keep the same adult woman, saree context, and blouse material palette consistent throughout the board. Do not add other designs, extra people, logos, watermarks, or unrelated text.",
                 ]
@@ -325,9 +320,6 @@ class ConsumerDesignService:
         design_mode: DesignMode = "STANDARD",
         reference_roles: list[DesignReferenceRole] | None = None,
     ) -> dict[str, object]:
-        if design_mode == "BLOUSE_VARIETIES":
-            prompt = ""
-            customization = {}
         key = idempotency_key.strip()
         if not key or len(key) > 100:
             raise ConsumerDesignError(

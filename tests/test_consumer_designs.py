@@ -103,8 +103,10 @@ def test_blouse_varieties_prompt_is_a_larger_named_six_design_board() -> None:
     assert "Classic Square Neck" in prompt
     assert "Boat Neck Teardrop Back" in prompt
     assert "caption band" in prompt
-    assert "make it bright red" not in prompt
-    assert "Round neck" not in prompt
+    assert "Design request: make it bright red" in prompt
+    assert "neck: Round neck" in prompt
+    assert "sleeves: Full sleeves" in prompt
+    assert "Apply the user's design request and selected customization options" in prompt
 
 
 def test_blouse_varieties_is_not_available_for_lehenga() -> None:
