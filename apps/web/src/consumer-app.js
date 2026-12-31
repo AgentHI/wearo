@@ -693,11 +693,11 @@ function designsView() {
     <header class="mobile-title">
       <p class="eyebrow">Your wardrobe, imagined</p>
       <h1>Design Studio</h1>
-      <p>Create a wearable design from garment photos and details. Blouse designs use 1 credit with one photo or 2 credits with both photos; each design is kept for one year.</p>
+      <p>Create a wearable design from garment photos and details. Blouse designs use 1 credit without a photo or with one photo, or 2 credits with both photos; each design is kept for one year.</p>
     </header>
     <section class="consumer-card" aria-label="Design credit balance">
       <strong id="design-credit-summary">Checking your design credits…</strong>
-      <small id="design-credit-note">Blouse designs use 1 credit with one photo or 2 credits with both photos.</small>
+      <small id="design-credit-note">Blouse designs use 1 credit without a photo or with one photo, or 2 credits with both photos.</small>
       <a id="design-buy-credits" class="button button--quiet" href="/app/payments" hidden>Buy try-ons</a>
     </section>
     <form id="design-form" class="consumer-card">
@@ -740,10 +740,10 @@ function attachDesignsFlow(auth) {
   const designConfiguration = {
     BLOUSE: {
       references: [["Saree photo (optional)", "colour, border, and motif that your blouse should complement"], ["Blouse photo (optional)", "the blouse colour and base design to adapt"]],
-      minimumPhotos: 1,
+      minimumPhotos: 0,
       fields: ["neck", "sleeves", "embroidery"],
       placeholder: "For example: turn this into a festive blouse that complements the saree border",
-      presentationNote: "Choose either a saree photo, a blouse photo, or both. Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved full-body or close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
+      presentationNote: "Saree and blouse photos are optional. Add either photo, both, or neither. Create design gives one blouse in four views: front, back, side, and a close-up detail. Explore all blouse varieties gives a larger six-look board with a name and details for every design; it uses your photos but ignores this brief and the selected options. If you have a saved full-body or close-up profile photo, we use it where the person is visible; otherwise, we use a generic adult model.",
     },
     LEHENGA: {
       references: [["Lehenga photo", "optional: silhouette, panels, colour, and embroidery inspiration"]],
@@ -787,7 +787,12 @@ function attachDesignsFlow(auth) {
     const cost = creditCost();
     const suffix = `${cost} credit${cost === 1 ? "" : "s"}`;
     if (category.value === "BLOUSE") {
-      note.textContent = `This blouse design uses ${suffix} with ${selectedReferences().length > 1 ? "both photos" : "one photo"}.`;
+      const photoDescription = selectedReferences().length > 1
+        ? "both photos"
+        : selectedReferences().length === 1
+          ? "one photo"
+          : "no photo";
+      note.textContent = `This blouse design uses ${suffix} with ${photoDescription}.`;
     } else {
       note.textContent = "Lehenga designs use 3 try-on credits.";
     }
@@ -839,7 +844,7 @@ function attachDesignsFlow(auth) {
 
   const loadAllowance = async () => {
     try {
-      const count = category.value === "BLOUSE" ? Math.max(selectedReferences().length, 1) : 1;
+      const count = category.value === "BLOUSE" ? selectedReferences().length : 1;
       const allowance = await api(`/me/design-allowance?category=${encodeURIComponent(category.value)}&reference_count=${count}`, {}, auth);
       summary.textContent = allowance.unlimited
         ? "Unlimited local testing designs"
@@ -881,7 +886,7 @@ function attachDesignsFlow(auth) {
     const selected = selectedReferences();
     if (!form.reportValidity() || selected.length < minimumPhotos()) {
       setStatus(status, category.value === "BLOUSE"
-        ? "Choose a saree photo, a blouse photo, or both before creating your design."
+        ? "Add a saree photo, a blouse photo, or continue without a photo."
         : "Upload every required design photo before creating your design.", "error");
       return;
     }

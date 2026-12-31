@@ -80,6 +80,16 @@ def test_blouse_prompt_updates_to_the_uploaded_reference_role() -> None:
     assert "The saree and blouse photos are supplied as references" not in blouse_prompt
 
 
+def test_blouse_prompt_supports_no_garment_photo() -> None:
+    prompt = compile_design_prompt(
+        "BLOUSE", "A purple blouse with gold embroidery", {}, reference_roles=[]
+    )
+
+    assert "No saree or blouse photo is supplied" in prompt
+    assert "generic adult Indian female fashion model" in prompt
+    assert "supplied saree and blouse references" not in prompt
+
+
 def test_blouse_varieties_prompt_is_a_larger_named_six_design_board() -> None:
     prompt = compile_design_prompt(
         "BLOUSE",
@@ -112,8 +122,7 @@ def test_design_prompt_is_optional_when_category_references_are_supplied() -> No
 def test_design_references_require_category_specific_photos() -> None:
     ConsumerDesignService._validate_references("BLOUSE", [uuid4()])
     ConsumerDesignService._validate_references("BLOUSE", [uuid4(), uuid4()])
-    with pytest.raises(ConsumerDesignError, match="saree or blouse"):
-        ConsumerDesignService._validate_references("BLOUSE", [])
+    assert ConsumerDesignService._validate_references("BLOUSE", []) == []
     with pytest.raises(ConsumerDesignError, match="lehenga inspiration"):
         ConsumerDesignService._validate_references("LEHENGA", [uuid4(), uuid4()])
     ConsumerDesignService._validate_references("LEHENGA", [])
@@ -133,6 +142,7 @@ def test_blouse_reference_validation_allows_one_photo_for_both_roles() -> None:
 
 
 def test_blouse_credit_cost_matches_reference_count() -> None:
+    assert ConsumerDesignService._credit_cost("BLOUSE", 0) == 1
     assert ConsumerDesignService._credit_cost("BLOUSE", 1) == 1
     assert ConsumerDesignService._credit_cost("BLOUSE", 2) == 2
     assert ConsumerDesignService._credit_cost("LEHENGA", 1) == DESIGN_CREDIT_COST
@@ -163,7 +173,11 @@ def test_consumer_shell_wires_the_design_route_and_dynamic_blouse_credit_notice(
 
     assert 'pathname.startsWith("/app/designs")' in source
     assert "/me/design-allowance?category=" in source
-    assert "Blouse designs use 1 credit with one photo or 2 credits with both photos" in source
+    assert (
+        "Blouse designs use 1 credit without a photo or with one photo, "
+        "or 2 credits with both photos"
+        in source
+    )
     assert 'const creditCost = () => category.value === "BLOUSE"' in source
     assert "const canUseAction = category.value === \"BLOUSE\"" in source
     assert "reference_roles: selected.map(({ role }) => role)" in source

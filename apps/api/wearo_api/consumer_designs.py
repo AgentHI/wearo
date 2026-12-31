@@ -134,7 +134,9 @@ def compile_design_prompt(
     # Variety exploration is deliberately independent of the optional brief and controls.
     clean_prompt = "" if design_mode == "BLOUSE_VARIETIES" else prompt.strip()
     effective_customization = {} if design_mode == "BLOUSE_VARIETIES" else customization
-    blouse_reference_roles = tuple(reference_roles or ("SAREE", "BLOUSE"))
+    blouse_reference_roles = (
+        tuple(reference_roles) if reference_roles is not None else ("SAREE", "BLOUSE")
+    )
     if blouse_reference_roles == ("SAREE",):
         blouse_reference_description = "supplied saree reference"
         blouse_reference_context = (
@@ -146,6 +148,12 @@ def compile_design_prompt(
         blouse_reference_context = (
             "A blouse photo is supplied as a reference. Use it for the base construction while creating "
             "a finished blouse with the requested changes."
+        )
+    elif not blouse_reference_roles:
+        blouse_reference_description = "no garment photo"
+        blouse_reference_context = (
+            "No saree or blouse photo is supplied. Create the blouse from the written design request and "
+            "selected options using a cohesive Indian fashion design."
         )
     else:
         blouse_reference_description = "supplied saree and blouse references"
@@ -160,8 +168,16 @@ def compile_design_prompt(
             parts.extend(
                 [
                     "Create exactly one large landscape Indian blouse lookbook board in a 3 by 2 grid of six generous photographic design tiles, with elegant warm-neutral gutters.",
-                    f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description} across every tile.",
-                    f"Show six distinct, wearable blouse variations that all complement the same {blouse_reference_description}. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back.",
+                    (
+                        f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description} across every tile."
+                        if blouse_reference_roles
+                        else "Use a cohesive Indian blouse material palette and construction language across every tile."
+                    ),
+                    (
+                        f"Show six distinct, wearable blouse variations that all complement the same {blouse_reference_description}. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back."
+                        if blouse_reference_roles
+                        else "Show six distinct, wearable blouse variations that follow the written design request and selected options. Use these exact tile names and concise detail lines in a clean cream caption band at the bottom of each tile: 1. Classic Square Neck — Square neck · elbow sleeve · button back; 2. V-Neck Tassel Back — V-neck · elbow sleeve · tassel tie back; 3. Collar Neck Keyhole Back — collar neck · short sleeve · keyhole back; 4. Puff Sleeve Traditional — square neck · puff sleeve · button back; 5. Embroidered Sleeve — sweetheart neck · embroidered elbow sleeve · plain back; 6. Boat Neck Teardrop Back — boat neck · elbow sleeve · teardrop back."
+                    ),
                     "Make the captions clearly legible, correctly paired with their tile, and limited to the specified name and detail line. Each tile should prominently show the requested blouse design; use a front three-quarter view and include a small, clear back or sleeve-detail inset when it helps show the construction.",
                     "Use a polished warm-studio fashion-photo look. Keep the same adult woman, saree context, and blouse material palette consistent throughout the board. Do not add other designs, extra people, logos, watermarks, or unrelated text.",
                 ]
@@ -170,7 +186,11 @@ def compile_design_prompt(
             parts.extend(
                 [
                     "Create exactly one square Indian blouse design board: one output image divided into a clean 2 by 2 grid of four photographic sub-images, with thin warm-neutral gutters and no text.",
-                    f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description}.",
+                    (
+                        f"Preserve useful fabric, colour, pattern, construction, border, embroidery, and drape details from the {blouse_reference_description}."
+                        if blouse_reference_roles
+                        else "Use the written design request and selected options to create a cohesive Indian blouse material palette and construction."
+                    ),
                     "Every sub-image must show exactly the same completed blouse worn with a complementary saree: top-left is a waist-up front three-quarter view; top-right is a clear back view showing the closure and back-neck design; bottom-left is a side view showing the sleeve and fit; bottom-right is a close-up of the neckline, sleeve cuff, embroidery, or other construction detail.",
                     "Use a polished warm-studio fashion-photo style. Do not create different blouse alternatives, a mood board, captions, labels, a brand logo, watermark, or extra people.",
                 ]
@@ -313,8 +333,14 @@ class ConsumerDesignService:
             raise ConsumerDesignError(
                 "INVALID_IDEMPOTENCY_KEY", "A valid design request key is required."
             )
-        compile_design_prompt(category, prompt, customization, design_mode=design_mode)
         roles = self._validate_references(category, reference_asset_ids, reference_roles)
+        compile_design_prompt(
+            category,
+            prompt,
+            customization,
+            design_mode=design_mode,
+            reference_roles=roles if category == "BLOUSE" else None,
+        )
         credit_cost = self._credit_cost(category, len(reference_asset_ids))
         early_allowance = self.allowance(
             account_id, category=category, reference_count=len(reference_asset_ids)
@@ -558,6 +584,8 @@ class ConsumerDesignService:
     ) -> list[DesignReferenceRole]:
         if category == "LEHENGA" and len(asset_ids) <= 1:
             return ["SAREE"] if asset_ids else []
+        if category == "BLOUSE" and not asset_ids:
+            return []
         if category == "BLOUSE" and len(asset_ids) in {1, 2}:
             roles = list(reference_roles or (["SAREE", "BLOUSE"][: len(asset_ids)]))
             if len(roles) == len(asset_ids) and (
@@ -735,6 +763,6 @@ class ConsumerDesignService:
 
     @staticmethod
     def _credit_cost(category: DesignCategory | None, reference_count: int | None) -> int:
-        if category == "BLOUSE" and reference_count in {1, 2}:
-            return reference_count
+        if category == "BLOUSE" and reference_count in {0, 1, 2}:
+            return max(reference_count, 1)
         return DESIGN_CREDIT_COST
