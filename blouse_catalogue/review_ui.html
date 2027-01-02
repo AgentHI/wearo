@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wearo Blouse Catalogue Review</title>
+  <style>
+    :root { color-scheme: light; --plum: #35132f; --ink: #2b2030; --muted: #756a78; --gold: #b88a46; --cream: #fbf7f1; --line: #eadfd2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--cream); color: var(--ink); font: 14px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; }
+    header { padding: 28px 5vw 22px; background: var(--plum); color: white; }
+    header h1 { margin: 0 0 4px; font: 700 30px/1.1 Georgia, serif; }
+    header p { margin: 0; color: #e7d9e4; }
+    main { width: min(1440px, 90vw); margin: 24px auto 48px; }
+    .toolbar, .summary { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+    .toolbar { padding: 14px; background: white; border: 1px solid var(--line); border-radius: 14px; }
+    input, select, button { border: 1px solid var(--line); border-radius: 9px; background: white; color: var(--ink); padding: 9px 11px; font: inherit; }
+    input { min-width: 260px; flex: 1; }
+    button { cursor: pointer; }
+    button.primary { background: var(--plum); color: white; border-color: var(--plum); }
+    button.approve { color: #17623e; border-color: #a8d3ba; }
+    button.reject { color: #9b3c35; border-color: #e3b2aa; }
+    button.delete { color: #9b3c35; }
+    .summary { color: var(--muted); }
+    .summary strong { color: var(--plum); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+    .card { overflow: hidden; background: white; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 8px 25px rgb(53 19 47 / 5%); }
+    .preview { position: relative; aspect-ratio: 2 / 3; background: #eee5db; }
+    .preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .no-image { display: grid; height: 100%; place-items: center; padding: 20px; color: var(--muted); text-align: center; }
+    .badge { position: absolute; left: 10px; top: 10px; padding: 4px 8px; border-radius: 99px; background: rgb(255 255 255 / 90%); font-size: 12px; }
+    .content { padding: 14px; }
+    .content h2 { margin: 0 0 4px; font: 700 18px/1.2 Georgia, serif; }
+    .content p { margin: 4px 0; color: var(--muted); }
+    .meta { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0; }
+    .tag { padding: 3px 7px; background: #f6eee6; border-radius: 99px; color: #654d3c; font-size: 11px; }
+    .actions, .views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .views button { padding: 5px 8px; font-size: 12px; }
+    .empty { padding: 40px; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <header><h1>Blouse Catalogue Review</h1><p>Temporary local workspace for approving Wearo model try-on sheets.</p></header>
+  <main>
+    <div class="summary" id="summary">Loading catalogue status…</div>
+    <form class="toolbar" id="filters">
+      <input name="q" placeholder="Search colour, neckline, embroidery, model…" />
+      <select name="catalogue_group"><option value="">All themes</option></select>
+      <select name="neckline"><option value="">All necklines</option></select>
+      <select name="sleeve"><option value="">All sleeves</option></select>
+      <select name="embellishment"><option value="">All finishes</option></select>
+      <select name="approval_state"><option value="">All approvals</option><option>PENDING</option><option>APPROVED</option><option>REJECTED</option></select>
+      <select name="image_state"><option value="">All image states</option><option>NOT_GENERATED</option><option>GENERATING</option><option>READY</option><option>FAILED</option></select>
+      <button class="primary" type="submit">Search</button>
+      <button type="button" id="clear">Clear</button>
+    </form>
+    <section class="grid" id="grid"></section>
+    <div class="empty" id="empty" hidden>No catalogue items match these filters.</div>
+  </main>
+  <script>
+    window.WEARO_CATALOGUE_READ_ONLY = false;
+    const form = document.querySelector('#filters');
+    const grid = document.querySelector('#grid');
+    const empty = document.querySelector('#empty');
+    const summary = document.querySelector('#summary');
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
+    const value = (item, key) => escapeHtml(item[key] || '');
+    const colourValue = (item) => escapeHtml(item.colourway?.palette_label || '');
+    async function loadOptions() {
+      const response = await fetch('/api/options');
+      const options = await response.json();
+      for (const [field, values] of Object.entries(options)) {
+        const select = form.elements[field];
+        for (const option of values) select.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(option)}">${escapeHtml(option)}</option>`);
+      }
+    }
+    async function loadSummary() {
+      const response = await fetch('/api/summary');
+      const data = await response.json();
+      summary.innerHTML = `<strong>${data.total}</strong> catalogue records · ${data.states.map((state) => `${state.approval_state}/${state.image_state}: ${state.count}`).join(' · ')}`;
+    }
+    function imageUrl(code, view) { return `/api/items/${encodeURIComponent(code)}/images/${view}`; }
+    function card(item) {
+      const code = value(item, 'model_code');
+      const image = item.image_state === 'READY' ? `<img src="${imageUrl(item.model_code, 'SHEET')}" alt="${value(item, 'title')} worn by the Wearo model in four views" data-image="${escapeHtml(item.model_code)}" />` : '<div class="no-image">Image is not ready yet.<br />Generate this batch, then review.</div>';
+      const actions = window.WEARO_CATALOGUE_READ_ONLY ? '<p>Read-only production preview</p>' : `<div class="actions"><button class="approve" data-action="approve" data-code="${code}">Approve</button><button class="reject" data-action="reject" data-code="${code}">Reject</button><button data-action="reset" data-code="${code}">Regenerate</button><button class="delete" data-action="delete" data-code="${code}">Delete</button></div>`;
+      return `<article class="card" data-code="${code}"><div class="preview">${image}<span class="badge">Batch ${value(item, 'generation_batch')} · ${value(item, 'approval_state')}</span></div><div class="content"><h2>${code}</h2><p>${value(item, 'title')}</p><div class="meta"><span class="tag">${value(item, 'catalogue_group')}</span><span class="tag">${value(item, 'neckline')}</span><span class="tag">${value(item, 'sleeve')}</span><span class="tag">${value(item, 'embellishment')}</span><span class="tag">${colourValue(item)}</span></div><p>${value(item, 'image_state')}</p><p>Wearo model wearing this design: front · back · side · detail</p>${actions}</div></article>`;
+    }
+    async function loadItems() {
+      const params = new URLSearchParams(new FormData(form));
+      const response = await fetch(`/api/items?${params}`);
+      const data = await response.json();
+      grid.innerHTML = data.items.map(card).join('');
+      empty.hidden = data.items.length !== 0;
+      grid.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', () => action(button.dataset.action, button.dataset.code)));
+    }
+    async function action(type, code) {
+      if (type === 'delete' && !window.confirm(`Delete ${code} from the temporary catalogue?`)) return;
+      const config = type === 'delete' ? { method: 'DELETE' } : type === 'reset' ? { method: 'POST' } : { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approval_state: type === 'approve' ? 'APPROVED' : 'REJECTED' }) };
+      const response = await fetch(`/api/items/${encodeURIComponent(code)}${type === 'approve' || type === 'reject' ? '/approval' : type === 'reset' ? '/reset' : ''}`, config);
+      if (!response.ok) alert((await response.json()).detail || 'Action failed');
+      await Promise.all([loadSummary(), loadItems()]);
+    }
+    form.addEventListener('submit', (event) => { event.preventDefault(); loadItems(); });
+    document.querySelector('#clear').addEventListener('click', () => { form.reset(); loadItems(); });
+    Promise.all([loadOptions(), loadSummary(), loadItems()]);
+  </script>
+</body>
+</html>

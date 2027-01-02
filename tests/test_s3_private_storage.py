@@ -72,6 +72,14 @@ class DeleteDeniedS3Client(FakeS3Client):
         return {"Errors": [{"Key": Delete["Objects"][0]["Key"], "Code": "AccessDenied"}]}
 
 
+class VersionListingDeniedS3Client(FakeS3Client):
+    def get_paginator(self, operation: str) -> FakePaginator:
+        raise FakeClientError("AccessDenied")
+
+    def delete_object(self, *, Bucket: str, Key: str) -> None:  # noqa: N803
+        self.objects.pop(Key, None)
+
+
 def test_s3_store_round_trip_and_family_deletion() -> None:
     client = FakeS3Client()
     store = S3PrivateBlobStore("wearo-private", client=client)
@@ -129,3 +137,14 @@ def test_s3_delete_failure_reports_safe_error_codes() -> None:
 
     with pytest.raises(OSError, match=r"error_codes=AccessDenied"):
         store.delete_asset_family("private/previews/example")
+
+
+def test_s3_delete_falls_back_when_version_listing_is_denied() -> None:
+    client = VersionListingDeniedS3Client()
+    store = S3PrivateBlobStore("wearo-private", client=client)
+    key = "private/blouse-catalogue/BL-0001/catalogue-sheet.png"
+    store.put(key, b"sheet")
+
+    store.delete_asset_family(key)
+
+    assert store.get(key) is None

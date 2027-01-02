@@ -144,6 +144,16 @@ class S3PrivateBlobStore:
                         candidate = item["Key"]
                         if candidate == key or candidate.startswith(f"{key}."):
                             objects.append({"Key": candidate, "VersionId": item["VersionId"]})
+        except self.client.exceptions.ClientError as error:
+            error_code = error.response.get("Error", {}).get("Code")
+            if error_code not in {"AccessDenied", "Forbidden"}:
+                raise OSError("S3 private asset deletion failed") from error
+            try:
+                self.client.delete_object(Bucket=self.bucket, Key=key)
+            except self.client.exceptions.ClientError as delete_error:
+                raise OSError("S3 private asset deletion failed") from delete_error
+            return
+        try:
             for offset in range(0, len(objects), 1000):
                 response = self.client.delete_objects(
                     Bucket=self.bucket,

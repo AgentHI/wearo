@@ -271,7 +271,7 @@ function signupView() {
           </form>
           <p class="auth-card__footer">Already evaluating Wearo? <a href="/business/dashboard">Open the demo workspace</a></p>
         </section>
-        <aside class="auth-proof"><blockquote>“The right experience is not just a model call. It is consent, quality, operations, and a clear customer promise.”</blockquote><p>Built into every Wearo workflow.</p></aside>
+        <aside class="auth-proof"><blockquote>“A great customer experience is more than a smart feature. It earns customer trust, delivers reliable results, supports your team, and sets clear expectations.”</blockquote><p>Built into every Wearo workflow.</p></aside>
       </main>
       ${businessFooter()}
     </div>`;
