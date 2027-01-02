@@ -515,6 +515,10 @@ class BlouseImagePipeline:
                     """
                     UPDATE blouse_catalogue_items
                     SET image_state = :state,
+                        approval_state = CASE
+                            WHEN :state = 'READY' THEN 'APPROVED'
+                            ELSE approval_state
+                        END,
                         generation_model = :model,
                         generation_prompt = COALESCE(:prompt, generation_prompt),
                         generation_metadata = CASE

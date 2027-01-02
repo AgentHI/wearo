@@ -366,7 +366,15 @@ test("business app exposes onboarding, billing, dashboard, and honest payment st
   assert.match(business, /invoice-details/);
   assert.match(business, /operating-profile-guidance/);
   assert.match(business, /No generation offering until jewellery quality approval/);
-  assert.doesNotMatch(business, /Add product|Add item|Catalogue/);
+  assert.match(business, /Catalogue/);
+  assert.match(business, /businessCatalogueView/);
+  assert.match(business, /business-catalogue-filters/);
+  assert.match(business, /business\/catalogue\/items/);
+  assert.match(business, /Try on my cloth/);
+  assert.match(business, /name: form\.elements\.name\.value\.trim\(\)/);
+  assert.match(business, /catalogueReference \|\| form\.elements\.blouse\.files\[0\]/);
+  assert.match(business, /form\.elements\.cloth\.required = true/);
+  assert.match(business, /business-design-reference-banner/);
   assert.match(business, /\/billing-profile/);
   assert.match(business, /Save for future invoices/);
   assert.match(business, /Issued invoices were not changed/);
@@ -474,6 +482,7 @@ test("consumer PWA preserves profile, consent, item, and live render flow", () =
   assert.match(consumer, /attempt < 165/);
   assert.match(consumer, /did not finish within 5 minutes/);
   assert.match(apiMessages, /This photo is too large to upload/);
+  assert.match(apiMessages, /DESIGN_CREDITS_REQUIRED/);
   assert.match(consumer, /optimizeImageForUpload\(file, kind\)/);
   assert.match(imageOptimizer, /DEFAULT_MAX_EDGE = 2048/);
   assert.match(imageOptimizer, /DEFAULT_TARGET_BYTES = 900 \* 1024/);

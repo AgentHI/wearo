@@ -73,9 +73,16 @@ def test_blouse_design_uses_saved_full_body_when_close_up_is_missing() -> None:
 def test_blouse_prompt_updates_to_the_uploaded_reference_role() -> None:
     saree_prompt = compile_design_prompt("BLOUSE", "", {}, reference_roles=["SAREE"])
     blouse_prompt = compile_design_prompt("BLOUSE", "", {}, reference_roles=["BLOUSE"])
+    cloth_prompt = compile_design_prompt("BLOUSE", "", {}, reference_roles=["CLOTH"])
 
     assert "A saree photo is supplied as a reference" in saree_prompt
     assert "A blouse photo is supplied as a reference" in blouse_prompt
+    assert "A blouse cloth photo is supplied as a reference" in cloth_prompt
+    cloth_and_blouse_prompt = compile_design_prompt(
+        "BLOUSE", "", {}, reference_roles=["CLOTH", "BLOUSE"]
+    )
+    assert "primary material source" in cloth_and_blouse_prompt
+    assert "do not copy its colour or fabric" in cloth_and_blouse_prompt
     assert "The saree and blouse photos are supplied as references" not in saree_prompt
     assert "The saree and blouse photos are supplied as references" not in blouse_prompt
 
@@ -141,6 +148,9 @@ def test_blouse_reference_validation_allows_one_photo_for_both_roles() -> None:
     assert ConsumerDesignService._validate_references(
         "BLOUSE", [asset, asset], ["SAREE", "BLOUSE"]
     ) == ["SAREE", "BLOUSE"]
+    assert ConsumerDesignService._validate_references(
+        "BLOUSE", [asset, asset], ["CLOTH", "BLOUSE"]
+    ) == ["CLOTH", "BLOUSE"]
 
 
 def test_blouse_credit_cost_matches_reference_count() -> None:
@@ -183,6 +193,17 @@ def test_business_designs_are_tenant_scoped_and_pre_catalogue_is_shared() -> Non
     assert "tenant_id IS NOT DISTINCT FROM :tenant" in service
     assert '"/api/v1/business/tenants/{tenant_id}/designs"' in api
     assert "tenant-scoped" in catalogue
+
+
+def test_business_designs_have_a_stylist_supplied_name() -> None:
+    migration = Path(
+        "apps/api/migrations/versions/20270102_0120_business_design_names.py"
+    ).read_text()
+    service = Path("apps/api/wearo_api/consumer_designs.py").read_text()
+
+    assert 'sa.Column("name", sa.String(160)' in migration
+    assert '"name": value.get("name")' in service
+    assert "clean_name = name.strip()" in service
 
 
 def test_consumer_shell_wires_the_design_route_and_dynamic_blouse_credit_notice() -> None:

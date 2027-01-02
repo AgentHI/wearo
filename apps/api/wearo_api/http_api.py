@@ -518,11 +518,12 @@ class ConsumerDesignBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     category: Literal["BLOUSE", "LEHENGA"]
+    name: str = Field(default="", max_length=160)
     design_mode: Literal["STANDARD", "BLOUSE_VARIETIES"] = "STANDARD"
     prompt: str = Field(default="", max_length=2000)
     customization: dict[str, str] = Field(default_factory=dict, max_length=12)
     reference_asset_ids: list[UUID] = Field(default_factory=list, max_length=3)
-    reference_roles: list[Literal["SAREE", "BLOUSE"]] = Field(default_factory=list, max_length=2)
+    reference_roles: list[Literal["SAREE", "BLOUSE", "CLOTH"]] = Field(default_factory=list, max_length=2)
 
 
 class ConsumerMeasurementBody(BaseModel):
@@ -4532,6 +4533,7 @@ def create_app(
             account_id=session.account_id,
             principal_id=session.principal_id,
             category=body.category,
+            name=body.name,
             design_mode=body.design_mode,
             prompt=body.prompt,
             customization=body.customization,
@@ -4551,6 +4553,107 @@ def create_app(
             raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
         container.consumer_designs.delete(session.account_id, design_id)
         return {"ok": True}
+
+    @app.get("/api/v1/business/catalogue/options")
+    def business_catalogue_options(request: Request) -> dict[str, list[str]]:
+        _authenticate_business(request, container)
+        fields = ("catalogue_group", "neckline", "sleeve", "embellishment")
+        options: dict[str, list[str]] = {}
+        with container.engine.connect() as connection:
+            for field in fields:
+                rows = connection.execute(
+                    text(
+                        f"SELECT DISTINCT {field} FROM blouse_catalogue_items "
+                        "WHERE approval_state='APPROVED' AND image_state='READY' "
+                        f"AND {field} IS NOT NULL ORDER BY {field}"
+                    )
+                ).scalars().all()
+                options[field] = [str(value) for value in rows]
+        return options
+
+    @app.get("/api/v1/business/catalogue/items")
+    def business_catalogue_items(
+        request: Request,
+        q: Annotated[str, Query(max_length=200)] = "",
+        catalogue_group: Annotated[str, Query(max_length=48)] = "",
+        neckline: Annotated[str, Query(max_length=48)] = "",
+        sleeve: Annotated[str, Query(max_length=48)] = "",
+        embellishment: Annotated[str, Query(max_length=48)] = "",
+        model_start: Annotated[int | None, Query(ge=1)] = None,
+        model_end: Annotated[int | None, Query(ge=1)] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 48,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> dict[str, object]:
+        _authenticate_business(request, container)
+        if model_start is not None and model_end is not None and model_start > model_end:
+            raise ApiProblem(422, "INVALID_MODEL_RANGE", "model_start must not exceed model_end")
+        search = f"%{q.strip()}%" if q.strip() else ""
+        parameters = {
+            "search": search,
+            "catalogue_group": catalogue_group,
+            "neckline": neckline,
+            "sleeve": sleeve,
+            "embellishment": embellishment,
+            "model_start": model_start or 0,
+            "model_end": model_end or 0,
+            "limit": limit,
+            "offset": offset,
+        }
+        where = """
+            approval_state='APPROVED' AND image_state='READY'
+            AND (:search = '' OR CONCAT_WS(' ', model_code, title, catalogue_group, silhouette,
+                neckline, sleeve, back_style, embellishment, colourway::text,
+                recommended_fabrics::text, search_terms::text) ILIKE :search)
+            AND (:catalogue_group = '' OR catalogue_group = :catalogue_group)
+            AND (:neckline = '' OR neckline = :neckline)
+            AND (:sleeve = '' OR sleeve = :sleeve)
+            AND (:embellishment = '' OR embellishment = :embellishment)
+            AND (:model_start = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) >= :model_start)
+            AND (:model_end = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) <= :model_end)
+        """
+        with container.engine.connect() as connection:
+            total = int(
+                connection.execute(
+                    text(f"SELECT count(*) FROM blouse_catalogue_items WHERE {where}"),
+                    parameters,
+                ).scalar_one()
+            )
+            rows = connection.execute(
+                text(
+                    f"""SELECT model_code, generation_batch, title, catalogue_group, silhouette,
+                        neckline, sleeve, back_style, embellishment, recommended_fabrics, colourway
+                        FROM blouse_catalogue_items WHERE {where}
+                        ORDER BY model_code LIMIT :limit OFFSET :offset"""
+                ),
+                parameters,
+            ).mappings().all()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/business/catalogue/items/{model_code}/image")
+    def business_catalogue_item_image(model_code: str, request: Request) -> Response:
+        _authenticate_business(request, container)
+        with container.engine.connect() as connection:
+            row = connection.execute(
+                text(
+                    """SELECT i.object_key, i.mime_type
+                       FROM blouse_catalogue_images i
+                       JOIN blouse_catalogue_items c ON c.item_id=i.item_id
+                       WHERE c.model_code=:model_code AND c.approval_state='APPROVED'
+                         AND c.image_state='READY' AND i.view_type='SHEET'"""
+                ),
+                {"model_code": model_code},
+            ).mappings().first()
+        if row is None:
+            raise ApiProblem(404, "CATALOGUE_IMAGE_NOT_FOUND", "Catalogue image not found.")
+        content = container.media.blobs.get(row["object_key"])
+        if content is None:
+            raise ApiProblem(404, "CATALOGUE_IMAGE_NOT_FOUND", "Catalogue image not found.")
+        return Response(content=content, media_type=row["mime_type"] or "image/png")
 
     @app.get("/api/v1/business/tenants/{tenant_id}/design-allowance")
     def business_design_allowance(
@@ -4606,6 +4709,7 @@ def create_app(
             principal_id=session.principal_id,
             tenant_id=tenant_id,
             category=body.category,
+            name=body.name,
             design_mode=body.design_mode,
             prompt=body.prompt,
             customization=body.customization,

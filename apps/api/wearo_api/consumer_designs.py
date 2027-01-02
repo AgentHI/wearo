@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 DesignCategory = Literal["BLOUSE", "LEHENGA"]
 DesignMode = Literal["STANDARD", "BLOUSE_VARIETIES"]
-DesignReferenceRole = Literal["SAREE", "BLOUSE"]
+DesignReferenceRole = Literal["SAREE", "BLOUSE", "CLOTH"]
 DESIGN_CATEGORIES: tuple[DesignCategory, ...] = (
     "BLOUSE",
     "LEHENGA",
@@ -137,7 +137,13 @@ def compile_design_prompt(
     blouse_reference_roles = (
         tuple(reference_roles) if reference_roles is not None else ("SAREE", "BLOUSE")
     )
-    if blouse_reference_roles == ("SAREE",):
+    if blouse_reference_roles == ("CLOTH",):
+        blouse_reference_description = "supplied blouse cloth reference"
+        blouse_reference_context = (
+            "A blouse cloth photo is supplied as a reference. Preserve its colour, weave, border, and motif direction "
+            "while creating a blouse that works with the material."
+        )
+    elif blouse_reference_roles == ("SAREE",):
         blouse_reference_description = "supplied saree reference"
         blouse_reference_context = (
             "A saree photo is supplied as a reference. Use it for colour, border, and motif context "
@@ -148,6 +154,13 @@ def compile_design_prompt(
         blouse_reference_context = (
             "A blouse photo is supplied as a reference. Use it for the base construction while creating "
             "a finished blouse with the requested changes."
+        )
+    elif blouse_reference_roles == ("CLOTH", "BLOUSE"):
+        blouse_reference_description = "supplied blouse cloth and blouse picture references"
+        blouse_reference_context = (
+            "A blouse cloth photo and an existing blouse picture are supplied as references. Preserve the cloth's colour, "
+            "weave, border, and motif direction as the primary material source; use the blouse picture only for construction "
+            "inspiration, and do not copy its colour or fabric over the supplied cloth."
         )
     elif not blouse_reference_roles:
         blouse_reference_description = "no garment photo"
@@ -336,6 +349,7 @@ class ConsumerDesignService:
         idempotency_key: str,
         design_mode: DesignMode = "STANDARD",
         reference_roles: list[DesignReferenceRole] | None = None,
+        name: str = "",
     ) -> dict[str, object]:
         if tenant_id is not None:
             self.ensure_tenant_access(
@@ -362,6 +376,7 @@ class ConsumerDesignService:
             raise ConsumerDesignError("DESIGN_CREDITS_REQUIRED", early_allowance.notice)
 
         design_id = uuid4()
+        clean_name = name.strip() or f"{category.title()} design"
         with self.engine.begin() as connection:
             existing = (
                 connection.execute(
@@ -380,9 +395,9 @@ class ConsumerDesignService:
             connection.execute(
                 text(
                     """INSERT INTO consumer_designs
-                       (design_id, account_id, tenant_id, principal_id, category, prompt, customization,
+                       (design_id, account_id, tenant_id, principal_id, category, name, prompt, customization,
                         reference_asset_ids, status, idempotency_key, expires_at)
-                       VALUES (:id,:account,:tenant,:principal,:category,:prompt,CAST(:customization AS jsonb),
+                       VALUES (:id,:account,:tenant,:principal,:category,:name,:prompt,CAST(:customization AS jsonb),
                                CAST(:references AS jsonb),'GENERATING',:key,now() + interval '365 days')"""
                 ),
                 {
@@ -391,6 +406,7 @@ class ConsumerDesignService:
                     "tenant": tenant_id,
                     "principal": principal_id,
                     "category": category,
+                    "name": clean_name,
                     "prompt": prompt.strip(),
                     "customization": json.dumps(customization),
                     "references": json.dumps([str(item) for item in reference_asset_ids]),
@@ -620,7 +636,8 @@ class ConsumerDesignService:
         if category == "BLOUSE" and len(asset_ids) in {1, 2}:
             roles = list(reference_roles or (["SAREE", "BLOUSE"][: len(asset_ids)]))
             if len(roles) == len(asset_ids) and (
-                len(roles) == 1 or set(roles) == {"SAREE", "BLOUSE"}
+                len(roles) == 1
+                or set(roles) in ({"SAREE", "BLOUSE"}, {"CLOTH", "BLOUSE"})
             ):
                 return roles
         expected_references = 1
@@ -779,6 +796,7 @@ class ConsumerDesignService:
             "design_id": value["design_id"],
             "tenant_id": value.get("tenant_id"),
             "category": value["category"],
+            "name": value.get("name") or "Untitled design",
             "prompt": value["prompt"],
             "customization": value["customization"] or {},
             "reference_asset_ids": reference_asset_ids,

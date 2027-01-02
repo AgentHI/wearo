@@ -10,6 +10,10 @@ test("prefers a known API code over a generic status message", () => {
   assert.equal(apiMessage({ code: "INVALID_OTP", status: 401 }), "That verification code is incorrect or has expired. Request a new code and try again.");
 });
 
+test("explains when Design Studio credits are required", () => {
+  assert.equal(apiMessage({ code: "DESIGN_CREDITS_REQUIRED", status: 409 }), "This design needs more try-on credits. Add credits to continue.");
+});
+
 test("never exposes an unreadable proxy response", async () => {
   const response = new Response("<html>request too large</html>", { status: 413 });
   const error = apiError(response, await readApiBody(response));

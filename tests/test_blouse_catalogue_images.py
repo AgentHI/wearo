@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from blouse_catalogue.generate_images import (
     ALL_VIEWS,
     build_image_prompt,
@@ -93,6 +95,16 @@ def test_parse_views_accepts_only_one_composite_sheet() -> None:
         assert "comma-separated subset" in str(error)
     else:
         raise AssertionError("duplicate views should be rejected")
+
+
+def test_ready_catalogue_images_are_automatically_approved() -> None:
+    source = Path("blouse_catalogue/generate_images.py").read_text()
+    migration = Path(
+        "apps/api/migrations/versions/20270102_0121_accept_generated_blouse_catalogue.py"
+    ).read_text()
+
+    assert "WHEN :state = 'READY' THEN 'APPROVED'" in source
+    assert "WHERE image_state='READY' AND approval_state <> 'APPROVED'" in migration
 
 
 def test_natural_language_search_maps_to_predefined_filters() -> None:

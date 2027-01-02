@@ -18,6 +18,7 @@ const ENGLISH_MESSAGES = {
     PROFILE_NOT_FOUND: "Create your profile and add a photo before continuing.",
     PROFILE_OR_CONSENT_REQUIRED: "Add a profile photo and accept the consent options before continuing.",
     INSUFFICIENT_TOKENS: "You do not have enough try-on credits. Add credits to continue.",
+    DESIGN_CREDITS_REQUIRED: "This design needs more try-on credits. Add credits to continue.",
     EMAIL_DELIVERY_UNAVAILABLE: "We could not send the email right now. Please try again shortly.",
     PAYMENT_GATEWAY_UNAVAILABLE: "Payments are temporarily unavailable. Please try again shortly.",
     SMART_AD_DAILY_LIMIT_REACHED: "Both SmartCampaigns generation tries have been used today. Try again tomorrow.",

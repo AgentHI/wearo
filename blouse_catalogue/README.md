@@ -30,6 +30,8 @@ python -m blouse_catalogue.generate_images --batch-size 100
 
 The pipeline seeds all 40,320 metadata rows into the database, then selects the earliest rows whose `image_state` is `NOT_GENERATED` or `FAILED`. It atomically marks the selected rows `GENERATING`, makes one OpenAI image-edit call per blouse, uploads the composite sheet, and updates each row to `READY` or `FAILED`. The next run resumes from the database status rather than relying on approval order. `--limit 10` is useful for a small test run. Each model code has one current database row and one current S3 object; regeneration replaces that row/object instead of keeping blouse versions. Use `--force --limit 10` to replace the earliest generated rows in place, or use `--clear` to delete the entire catalogue and its referenced private S3 objects before starting again. S3 objects remain private; serving an image to a browser should use a short-lived presigned URL rather than storing an expiring URL in the database.
 
+When a composite sheet reaches `READY`, the catalogue item is automatically marked `APPROVED` and becomes available in the business catalogue. Migration `20270102_0121` backfills this approval for existing ready sheets.
+
 By default the model reference is `apps/web/public/tryon-assets/blouse/lotus-muse.webp`. Override it with `WEARO_BLOUSE_MODEL_IMAGE=/absolute/path/to/model.webp` or `--model-image /absolute/path/to/model.webp`. The reference should show an adult Wearo model; the generated sheet keeps that model consistent while replacing only the blouse.
 
 ## Temporary review UI

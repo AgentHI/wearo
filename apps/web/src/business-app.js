@@ -87,6 +87,7 @@ function smartAdsMark(className = "") {
 const sections = [
   ["dashboard", "Overview", "▦"],
   ["customers", "Users", "♙"],
+  ["catalogue", "Catalogue", "▤"],
   ["designs", "Design Studio", "✦"],
   ["smart-ads", "SmartCampaigns", smartAdsMark("smart-ads-mark--nav")],
   ["stores", "Stores", "⌂"],
@@ -450,19 +451,152 @@ function customersView() {
     </section>`;
 }
 
+function businessCatalogueView() {
+  return `
+    <header class="page-heading"><div><p class="eyebrow">Boutique workspace</p><h1>Full blouse catalogue</h1><p>Browse approved blouse directions, compare details, and regenerate a selected design with your own cloth.</p></div><a class="button button--primary" href="/business/designs?new=1">Design new</a></header>
+    <section class="catalogue-hero">
+      <div><p class="eyebrow">Wearo blouse catalogue</p><h2>Find the detail that makes the look.</h2><p>Search the complete approved collection by model, construction, neckline, sleeve, or finish. Each sheet is an AI visual reference, not automatically purchasable stock.</p></div>
+      <div class="catalogue-hero__stats"><span><strong id="business-catalogue-total">Loading…</strong><small>Total styles available</small></span><span><strong>4 views</strong><small>Front, back, side, detail</small></span></div>
+    </section>
+    <section class="panel business-catalogue-panel">
+      <form id="business-catalogue-filters" class="catalogue-toolbar" role="search">
+        <label class="catalogue-toolbar__search">Search the catalogue<input name="q" type="search" placeholder="Try “festive zardozi” or “boat neck”" /></label>
+        <label>Model from<input name="model_start" type="number" min="1" placeholder="450" /></label>
+        <label>Model to<input name="model_end" type="number" min="1" placeholder="550" /></label>
+        <label>Theme<select name="catalogue_group"><option value="">All themes</option></select></label>
+        <label>Neckline<select name="neckline"><option value="">All necklines</option></select></label>
+        <label>Sleeves<select name="sleeve"><option value="">All sleeves</option></select></label>
+        <label>Finish<select name="embellishment"><option value="">All finishes</option></select></label>
+        <button class="button button--primary" id="business-catalogue-search" type="submit">Search</button>
+        <button class="button button--quiet" id="business-catalogue-clear" type="button">Clear filters</button>
+      </form>
+      <div class="catalogue-results-heading"><div><p class="eyebrow">Curated styles</p><h2>Blouse references</h2></div><span id="business-catalogue-count" class="status-chip">Loading</span></div>
+      <div id="business-catalogue-grid" class="business-catalogue-grid" aria-live="polite"></div>
+      <p id="business-catalogue-empty" class="catalogue-empty" hidden>No catalogue previews match these filters.</p>
+      <nav class="catalogue-pagination" aria-label="Catalogue pages"><button id="business-catalogue-previous" class="button button--quiet" type="button">Previous</button><span id="business-catalogue-page">Page 1</span><button id="business-catalogue-next" class="button button--quiet" type="button">Next</button></nav>
+    </section>
+    <dialog id="business-catalogue-dialog" class="catalogue-preview-dialog" aria-labelledby="business-catalogue-dialog-title"><div class="catalogue-preview-dialog__inner"><button class="catalogue-preview-dialog__close" id="business-catalogue-dialog-close" type="button" aria-label="Close preview">×</button><div id="business-catalogue-dialog-body"></div></div></dialog>`;
+}
+
+async function setupBusinessCatalogue() {
+  const form = document.querySelector("#business-catalogue-filters");
+  const grid = document.querySelector("#business-catalogue-grid");
+  const count = document.querySelector("#business-catalogue-count");
+  const empty = document.querySelector("#business-catalogue-empty");
+  const dialog = document.querySelector("#business-catalogue-dialog");
+  const dialogBody = document.querySelector("#business-catalogue-dialog-body");
+  if (!form || !grid || !count || !empty) return;
+  const pageSize = 48;
+  let currentPage = 1;
+  let totalItems = 0;
+  let totalAvailable = null;
+  let items = [];
+  const imageUrl = (code) => `${API_BASE}/business/catalogue/items/${encodeURIComponent(code)}/image`;
+  const colourLabel = (value) => {
+    if (!value) return "Reference colours";
+    if (typeof value === "string") return value;
+    return Object.values(value).filter((part) => typeof part === "string" && part.trim()).join(" · ") || "Reference colours";
+  };
+  const mapItem = (item) => ({
+    ...item,
+    code: item.model_code,
+    group: item.catalogue_group,
+    finish: item.embellishment,
+    image: imageUrl(item.model_code),
+    model: imageUrl(item.model_code),
+    colour: colourLabel(item.colourway),
+  });
+  const preview = (item) => {
+    dialogBody.innerHTML = `<div class="catalogue-preview-dialog__visual"><img src="${item.model}" alt="${escapeHtml(item.title)} AI preview shown in four views" /></div><div class="catalogue-preview-dialog__copy"><p class="eyebrow">${escapeHtml(item.code)} · AI preview</p><h2 id="business-catalogue-dialog-title">${escapeHtml(item.title)}</h2><p>${escapeHtml(item.colour)} · ${escapeHtml(item.silhouette)}</p><div class="catalogue-tags"><span>${escapeHtml(item.group)}</span><span>${escapeHtml(item.neckline)}</span><span>${escapeHtml(item.sleeve)}</span><span>${escapeHtml(item.finish)}</span></div><p class="field-help">Preview includes front, back, side, and close-up detail views for styling discussion.</p><button class="button button--primary" type="button" data-use-catalogue-item="${escapeHtml(item.code)}">Use this reference in Design Studio</button></div>`;
+    dialog?.showModal();
+  };
+  const useInDesignStudio = (item) => {
+    sessionStorage.setItem("wearo_business_catalogue_reference", JSON.stringify({ title: item.title, image: item.image, code: item.code, role: "BLOUSE" }));
+    dialog?.close();
+    window.history.pushState({}, "", "/business/designs");
+    renderBusinessApp(document.querySelector("#app"), "/business/designs");
+  };
+  const render = () => {
+    const pageCount = Math.max(1, Math.ceil(totalItems / pageSize));
+    document.querySelector("#business-catalogue-total").textContent = totalAvailable === null ? "Loading…" : `${totalAvailable.toLocaleString()} styles`;
+    count.textContent = `${totalItems.toLocaleString()} matching preview${totalItems === 1 ? "" : "s"}`;
+    document.querySelector("#business-catalogue-page").textContent = `Page ${currentPage} of ${pageCount}`;
+    document.querySelector("#business-catalogue-previous").disabled = currentPage <= 1;
+    document.querySelector("#business-catalogue-next").disabled = currentPage >= pageCount;
+    empty.hidden = items.length > 0;
+    grid.innerHTML = items.map((item) => `<article class="business-catalogue-card"><button class="business-catalogue-card__image" type="button" data-preview-catalogue-item="${escapeHtml(item.code)}"><img src="${item.image}" alt="${escapeHtml(item.title)} blouse AI preview sheet" loading="lazy" /><span>Preview</span></button><div class="business-catalogue-card__body"><div><p class="eyebrow">${escapeHtml(item.code)} · ${escapeHtml(item.group)}</p><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(item.colour)}</p></div><div class="catalogue-tags"><span>${escapeHtml(item.neckline)}</span><span>${escapeHtml(item.sleeve)}</span><span>${escapeHtml(item.finish)}</span></div><button class="button button--primary" type="button" data-use-catalogue-item="${escapeHtml(item.code)}">Try on my cloth</button></div></article>`).join("");
+    grid.querySelectorAll("[data-preview-catalogue-item], [data-use-catalogue-item]").forEach((button) => button.addEventListener("click", () => {
+      const item = items.find((candidate) => candidate.code === button.dataset.previewCatalogueItem || candidate.code === button.dataset.useCatalogueItem);
+      if (!item) return;
+      if (button.dataset.useCatalogueItem) useInDesignStudio(item); else preview(item);
+    }));
+  };
+  const loadOptions = async () => {
+    const options = await businessApi("/business/catalogue/options");
+    [["catalogue_group", "All themes"], ["neckline", "All necklines"], ["sleeve", "All sleeves"], ["embellishment", "All finishes"]].forEach(([field, label]) => {
+      const select = form.elements[field];
+      select.innerHTML = `<option value="">${label}</option>${(options[field] || []).map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join("")}`;
+    });
+  };
+  const loadItems = async (page = currentPage) => {
+    currentPage = page;
+    grid.innerHTML = "Loading catalogue previews…";
+    empty.hidden = true;
+    const params = new URLSearchParams();
+    for (const [name, value] of new FormData(form)) {
+      if (String(value).trim()) params.set(name, String(value).trim());
+    }
+    params.set("limit", String(pageSize));
+    params.set("offset", String((currentPage - 1) * pageSize));
+    try {
+      const result = await businessApi(`/business/catalogue/items?${params.toString()}`);
+      totalItems = Number(result.total) || 0;
+      const hasFilters = [...new FormData(form).values()].some((value) => String(value).trim());
+      if (!hasFilters && currentPage === 1) totalAvailable = totalItems;
+      items = (result.items || []).map(mapItem);
+      render();
+    } catch (error) {
+      totalItems = 0;
+      items = [];
+      count.textContent = "Unavailable";
+      grid.innerHTML = `<p class="catalogue-empty">${escapeHtml(error.message)}</p>`;
+      empty.hidden = true;
+    }
+  };
+  form.addEventListener("submit", (event) => { event.preventDefault(); loadItems(1); });
+  document.querySelector("#business-catalogue-clear")?.addEventListener("click", () => { form.reset(); loadItems(1); });
+  document.querySelector("#business-catalogue-previous")?.addEventListener("click", () => { if (currentPage > 1) loadItems(currentPage - 1); });
+  document.querySelector("#business-catalogue-next")?.addEventListener("click", () => { if (currentPage < Math.ceil(totalItems / pageSize)) loadItems(currentPage + 1); });
+  document.querySelector("#business-catalogue-dialog-close")?.addEventListener("click", () => dialog.close());
+  dialogBody?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-use-catalogue-item]");
+    if (!button) return;
+    const item = items.find((candidate) => candidate.code === button.dataset.useCatalogueItem);
+    if (item) useInDesignStudio(item);
+  });
+  try {
+    await loadOptions();
+    await loadItems(1);
+  } catch (error) {
+    grid.innerHTML = `<p class="catalogue-empty">${escapeHtml(error.message)}</p>`;
+  }
+}
+
 function businessDesignsView() {
   return `
-    <header class="page-heading"><div><p class="eyebrow">Boutique workspace</p><h1>Design Studio</h1><p>Create blouse concepts for this boutique. Saved designs are private to this workspace.</p></div></header>
+    <header class="page-heading"><div><p class="eyebrow">Boutique workspace</p><h1>Design Studio</h1><p>Turn a cloth reference, a blouse picture, and a stylist’s brief into a private blouse concept.</p></div><div class="page-heading__actions"><a class="button button--primary" href="/business/designs?new=1">Design new</a><a class="button button--quiet" href="/business/catalogue">Browse catalogue</a></div></header>
     <section class="panel business-design-studio">
       <form id="business-design-form">
-        <div class="panel__heading"><div><h2>Create a blouse design</h2><p>The shared pre-catalogue remains available to every business. Your custom designs do not.</p></div></div>
+        <div class="panel__heading"><div><h2>Create a new blouse design</h2><p>Upload the references you have, choose the construction details you need, and describe the idea in your own words.</p></div><span id="business-design-credit-summary" class="status-chip">Checking credits</span></div>
+        <div id="business-design-reference-banner" class="business-design-reference-banner" hidden></div>
         <div class="business-design-fields">
-          <label>Saree reference <small>Optional</small><input name="saree" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-          <label>Blouse reference <small>Optional</small><input name="blouse" type="file" accept="image/jpeg,image/png,image/webp" /></label>
-          <label>Design request <small>Optional</small><textarea name="prompt" maxlength="2000" rows="4" placeholder="Festive silk blouse with a boat neck, elbow sleeves, and antique gold embroidery"></textarea></label>
-          <div class="business-design-options"><label>Neck<select name="neck"><option value="">Choose a neck style</option><option>Round neck</option><option>V-neck</option><option>Boat neck</option><option>Square neck</option><option>Sweetheart neck</option></select></label><label>Sleeves<select name="sleeves"><option value="">Choose sleeves</option><option>Sleeveless</option><option>Short sleeves</option><option>Elbow sleeves</option><option>Three-quarter sleeves</option><option>Full sleeves</option><option>Puff sleeves</option></select></label><label>Embroidery<select name="embroidery"><option value="">Choose embroidery</option><option>Threadwork</option><option>Zardozi</option><option>Sequin work</option><option>Mirror work</option><option>Beadwork</option></select></label></div>
+          <label>Design name<input name="name" type="text" maxlength="160" required placeholder="e.g. Royal Jewel — Ruby festive variation" /></label>
+          <div class="business-design-upload-grid"><label>Blouse cloth image <small>Upload the cloth to use; required when a catalogue blouse is selected</small><input name="cloth" type="file" accept="image/jpeg,image/png,image/webp" /></label><label>Existing blouse picture <small>Optional · construction inspiration when no catalogue blouse is selected</small><input name="blouse" type="file" accept="image/jpeg,image/png,image/webp" /></label></div>
+          <label>Stylist brief <small>Optional</small><textarea name="prompt" maxlength="2000" rows="4" placeholder="Create a festive silk blouse that complements this cloth, with antique gold embroidery and a refined back detail."></textarea></label>
+          <div class="business-design-options"><label>Design type<select name="style"><option value="">Choose a design type</option><option>Classic fitted blouse</option><option>Princess-seam blouse</option><option>Panelled blouse</option><option>Peplum blouse</option><option>Corset-inspired blouse</option><option>Jacket-overlay blouse</option></select></label><label>Neckline<select name="neck"><option value="">Choose a neckline</option><option>Round neck</option><option>V neck</option><option>Boat neck</option><option>Square neck</option><option>Sweetheart neck</option><option>High neck</option><option>Collar neck</option></select></label><label>Sleeves<select name="sleeves"><option value="">Choose sleeves</option><option>Sleeveless</option><option>Cap sleeves</option><option>Short sleeves</option><option>Elbow sleeves</option><option>Three-quarter sleeves</option><option>Full sleeves</option><option>Puff sleeves</option></select></label><label>Back detail<select name="back"><option value="">Choose a back detail</option><option>Closed back</option><option>Keyhole back</option><option>Deep U back</option><option>Dori tie-up back</option><option>Potli-button back</option><option>Cut-out back</option></select></label><label>Finish<select name="embroidery"><option value="">Choose a finish</option><option>Plain solid fabric</option><option>Thread embroidery</option><option>Zari work</option><option>Zardozi work</option><option>Sequin work</option><option>Mirror work</option><option>Pearl and bead work</option></select></label><label>Colour direction<select name="colour"><option value="">Use reference colours</option><option>Ruby and antique gold</option><option>Emerald and antique gold</option><option>Ivory and antique gold</option><option>Deep plum and rose gold</option><option>Midnight navy and silver</option><option>Contrasting colour</option></select></label></div>
+          <label class="business-design-board-toggle"><input name="varieties" type="checkbox" /> <span><strong>Explore six blouse varieties</strong><small>Create a broader lookbook board with multiple construction directions.</small></span></label>
         </div>
-        <button class="button button--primary" type="submit">Create private design</button>
+        <button class="button button--primary" type="submit">Generate private design</button>
         <p id="business-design-status" class="form-status" role="status" aria-live="polite"></p>
       </form>
     </section>
@@ -475,14 +609,45 @@ async function setupBusinessDesigns() {
   const list = document.querySelector("#business-design-list");
   const count = document.querySelector("#business-design-count");
   const status = document.querySelector("#business-design-status");
+  const creditSummary = document.querySelector("#business-design-credit-summary");
+  const referenceBanner = document.querySelector("#business-design-reference-banner");
   if (!tenantId || !form || !list) return;
   const imageUrl = (assetId) => `${API_BASE}/business/tenants/${encodeURIComponent(tenantId)}/design-assets/${encodeURIComponent(assetId)}`;
+  let catalogueReference = null;
+  const loadCatalogueReference = async () => {
+    try {
+      if (new URLSearchParams(window.location.search).get("new") === "1") {
+        sessionStorage.removeItem("wearo_business_catalogue_reference");
+        window.history.replaceState({}, "", "/business/designs");
+        return;
+      }
+      const stored = JSON.parse(sessionStorage.getItem("wearo_business_catalogue_reference") || "null");
+      if (!stored?.image) return;
+      const response = await fetch(stored.image);
+      if (!response.ok) return;
+      const blob = await response.blob();
+      catalogueReference = new File([blob], `${stored.code || "catalogue-reference"}.webp`, { type: blob.type || "image/webp" });
+      form.elements.cloth.required = true;
+      if (!form.elements.name.value) form.elements.name.value = `${stored.title || "Catalogue blouse"} — Custom variation`;
+      referenceBanner.hidden = false;
+      referenceBanner.innerHTML = `<img src="${stored.image}" alt="${escapeHtml(stored.title || "Selected catalogue reference")}" /><div><strong>${escapeHtml(stored.title || "Selected catalogue reference")}</strong><p>Selected from the full Catalogue. It will be used as the blouse construction reference. Upload your cloth below to regenerate it in your fabric.</p></div><button type="button" class="button button--quiet" id="remove-business-catalogue-reference">Remove</button>`;
+      document.querySelector("#remove-business-catalogue-reference")?.addEventListener("click", () => { catalogueReference = null; form.elements.cloth.required = false; referenceBanner.hidden = true; sessionStorage.removeItem("wearo_business_catalogue_reference"); });
+    } catch { /* A catalogue handoff should never block manual uploads. */ }
+  };
+  const loadAllowance = async () => {
+    if (!creditSummary) return;
+    try {
+      const count = (form.elements.cloth.files[0] || catalogueReference ? 1 : 0) + (form.elements.blouse.files[0] ? 1 : 0);
+      const allowance = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/design-allowance?category=BLOUSE&reference_count=${count}`);
+      creditSummary.textContent = allowance.unlimited ? "Unlimited local testing designs" : `${allowance.available_credits} credit${allowance.available_credits === 1 ? "" : "s"} available`;
+    } catch (error) { creditSummary.textContent = error.message; }
+  };
   const load = async () => {
     try {
       const result = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/designs?page=1&page_size=50`);
       count.textContent = `${result.saved_design_count || 0} design${result.saved_design_count === 1 ? "" : "s"}`;
       list.innerHTML = result.items.length
-        ? result.items.map((item) => `<article class="business-design-card"><img src="${imageUrl(item.result_asset_id)}" alt="${escapeHtml(item.category)} design" loading="lazy" /><div><strong>${escapeHtml(item.category)}</strong><p>${escapeHtml(item.prompt || "Custom boutique design")}</p><button class="button button--quiet" type="button" data-delete-business-design="${escapeHtml(item.design_id)}">Delete</button></div></article>`).join("")
+        ? result.items.map((item) => `<article class="business-design-card"><img src="${imageUrl(item.result_asset_id)}" alt="${escapeHtml(item.name || item.category)} design" loading="lazy" /><div><strong>${escapeHtml(item.name || "Untitled design")}</strong><p>${escapeHtml(item.prompt || item.category || "Custom boutique design")}</p><button class="button button--quiet" type="button" data-delete-business-design="${escapeHtml(item.design_id)}">Delete</button></div></article>`).join("")
         : "No private designs yet.";
       list.querySelectorAll("[data-delete-business-design]").forEach((button) => {
         button.addEventListener("click", async () => {
@@ -503,25 +668,42 @@ async function setupBusinessDesigns() {
     status.textContent = "Uploading references and generating your private design…";
     try {
       const references = [];
-      for (const [name, role] of [["saree", "SAREE"], ["blouse", "BLOUSE"]]) {
-        const file = form.elements[name].files[0];
+      const referenceFiles = {
+        cloth: form.elements.cloth.files[0] || null,
+        blouse: catalogueReference || form.elements.blouse.files[0] || null,
+      };
+      const referenceCount = Object.values(referenceFiles).filter(Boolean).length;
+      const allowance = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/design-allowance?category=BLOUSE&reference_count=${referenceCount}`);
+      if (!allowance.can_generate) {
+        status.textContent = allowance.notice || "Add try-on credits before generating this design.";
+        return;
+      }
+      for (const [name, role] of [["cloth", "CLOTH"], ["blouse", "BLOUSE"]]) {
+        const file = referenceFiles[name];
         if (!file) continue;
         const body = new FormData();
         body.append("image", file);
         const uploaded = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/design-assets`, { method: "POST", body });
         references.push({ asset_id: uploaded.asset_id, role });
       }
-      const customization = Object.fromEntries(["neck", "sleeves", "embroidery"].map((name) => [name, form.elements[name].value]).filter(([, value]) => value));
+      const customization = Object.fromEntries(["style", "neck", "sleeves", "back", "embroidery", "colour"].map((name) => [name, form.elements[name].value]).filter(([, value]) => value));
       await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/designs`, {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
-        body: JSON.stringify({ category: "BLOUSE", prompt: form.elements.prompt.value.trim(), customization, reference_asset_ids: references.map((item) => item.asset_id), reference_roles: references.map((item) => item.role) }),
+        body: JSON.stringify({ name: form.elements.name.value.trim(), category: "BLOUSE", design_mode: form.elements.varieties.checked ? "BLOUSE_VARIETIES" : "STANDARD", prompt: form.elements.prompt.value.trim(), customization, reference_asset_ids: references.map((item) => item.asset_id), reference_roles: references.map((item) => item.role) }),
       });
       form.reset();
+      catalogueReference = null;
+      sessionStorage.removeItem("wearo_business_catalogue_reference");
+      referenceBanner.hidden = true;
       status.textContent = "Private design created for this boutique.";
       await load();
     } catch (error) { status.textContent = error.message; }
     finally { submit.disabled = false; }
   });
+  form.elements.cloth.addEventListener("change", loadAllowance);
+  form.elements.blouse.addEventListener("change", loadAllowance);
+  await loadCatalogueReference();
+  await loadAllowance();
   await load();
 }
 
@@ -2257,6 +2439,7 @@ function attachBusinessInteractions(section) {
     refresh();
   }
   if (section === "smart-ads") setupSmartAds();
+  if (section === "catalogue") setupBusinessCatalogue();
   if (section === "designs") setupBusinessDesigns();
   if (section === "settings") {
     setupBusinessAdminPanels();
@@ -2439,6 +2622,7 @@ export function renderBusinessApp(root, pathname) {
   const views = {
     dashboard: dashboardView,
     customers: customersView,
+    catalogue: businessCatalogueView,
     designs: businessDesignsView,
     "smart-ads": smartAdsView,
     stores: storesView,
