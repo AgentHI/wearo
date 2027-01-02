@@ -63,7 +63,7 @@ nohup env UV_CACHE_DIR=.uv-cache uv run python -m blouse_catalogue.review_server
   > /tmp/wearo-catalogue-review.log 2>&1 &
 ```
 
-The UI accepts a count from 1 to 100. Clicking **Generate images** starts `generate_images` as a background job; the next pending rows are claimed from the database, and the UI polls progress. Only one generation job can run at a time. Check the log with `tail -f /tmp/wearo-catalogue-review.log`.
+The UI accepts a count from 1 to 1,000. Clicking **Generate images** starts `generate_images` as a background job; the next pending rows are claimed from the database across generation groups, and the UI polls progress. Only one generation job can run at a time. Check the log with `tail -f /tmp/wearo-catalogue-review.log`.
 
 To remove all catalogue metadata and referenced images:
 

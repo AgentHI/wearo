@@ -24,6 +24,7 @@ from apps.api.wearo_api.media_runtime import PrivateBlobStore, private_blob_stor
 
 UI_PATH = Path(__file__).with_name("review_ui.html")
 VIEW_TYPES = ("SHEET",)
+MAX_GENERATION_COUNT = 1000
 OPTION_QUERIES = {
     "catalogue_group": "SELECT DISTINCT catalogue_group FROM blouse_catalogue_items "
     "WHERE catalogue_group IS NOT NULL ORDER BY catalogue_group",
@@ -488,8 +489,11 @@ def create_app(
     @app.post("/api/generation", status_code=202)
     def start_generation(payload: GenerationRequest) -> dict[str, Any]:
         require_generation()
-        if not 1 <= payload.count <= 100:
-            raise HTTPException(status_code=422, detail="Count must be between 1 and 100")
+        if not 1 <= payload.count <= MAX_GENERATION_COUNT:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Count must be between 1 and {MAX_GENERATION_COUNT}",
+            )
         return generation_jobs.start(payload.count)
 
     @app.get("/api/generation/{job_id}")

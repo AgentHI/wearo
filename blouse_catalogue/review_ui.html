@@ -54,10 +54,10 @@
     <section class="generation-panel" id="generation-panel" hidden>
       <form id="generation-form">
         <label for="generation-count">Build next set</label>
-        <input id="generation-count" name="count" type="number" min="1" max="100" value="10" required />
+        <input id="generation-count" name="count" type="number" min="1" max="1000" value="10" required />
         <button class="primary" type="submit">Generate images</button>
       </form>
-      <span class="generation-status" id="generation-status" role="status" aria-live="polite">Enter a count from 1 to 100.</span>
+      <span class="generation-status" id="generation-status" role="status" aria-live="polite">Enter a count from 1 to 1000.</span>
     </section>
     <form class="toolbar" id="filters">
       <input name="q" placeholder="Search colour, neckline, embroidery, model…" />
@@ -143,8 +143,8 @@
     async function startGeneration(event) {
       event.preventDefault();
       const count = Number(generationForm.elements.count.value);
-      if (!Number.isInteger(count) || count < 1 || count > 100) {
-        generationStatus.textContent = 'Enter a whole number from 1 to 100.';
+      if (!Number.isInteger(count) || count < 1 || count > 1000) {
+        generationStatus.textContent = 'Enter a whole number from 1 to 1000.';
         return;
       }
       if (generationPoller) window.clearTimeout(generationPoller);

@@ -238,8 +238,7 @@ class BlouseImagePipeline:
                 text(
                     "SELECT item_id, model_code, generation_batch "
                     "FROM blouse_catalogue_items "
-                    "WHERE generation_batch = :generation_batch "
-                    "AND approval_state <> 'REJECTED' AND ("
+                    "WHERE approval_state <> 'REJECTED' AND ("
                     "(:force_mode = true AND image_state <> 'GENERATING') "
                     "OR (:force_mode = false AND ("
                     "image_state IN ('NOT_GENERATED', 'FAILED') "
@@ -249,7 +248,6 @@ class BlouseImagePipeline:
                     "ORDER BY model_code LIMIT :requested_limit FOR UPDATE SKIP LOCKED"
                 ),
                 {
-                    "generation_batch": batch_number,
                     "requested_limit": requested_limit,
                     **query_parameters,
                 },
