@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -416,7 +417,15 @@ def create_app(
 ) -> FastAPI:
     service = CatalogueReviewService(engine, blobs)
     generation_jobs = GenerationJobManager(Path(__file__).resolve().parents[1])
-    app = FastAPI(title="Wearo temporary blouse catalogue review")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        try:
+            yield
+        finally:
+            generation_jobs.shutdown()
+
+    app = FastAPI(title="Wearo temporary blouse catalogue review", lifespan=lifespan)
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
@@ -507,7 +516,6 @@ def create_app(
         require_writable()
         return service.clear_catalogue()
 
-    app.add_event_handler("shutdown", generation_jobs.shutdown)
     return app
 
 
