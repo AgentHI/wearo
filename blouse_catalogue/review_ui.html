@@ -42,6 +42,9 @@
     .actions, .views { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .views button { padding: 5px 8px; font-size: 12px; }
     .empty { padding: 40px; color: var(--muted); text-align: center; }
+    .pagination { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; margin-top: 22px; }
+    .pagination button:disabled { cursor: not-allowed; opacity: .45; }
+    .page-status { color: var(--muted); }
   </style>
 </head>
 <body>
@@ -69,6 +72,11 @@
     </form>
     <section class="grid" id="grid"></section>
     <div class="empty" id="empty" hidden>No catalogue items match these filters.</div>
+    <nav class="pagination" id="pagination" aria-label="Catalogue pages" hidden>
+      <button type="button" id="previous-page">Previous</button>
+      <span class="page-status" id="page-status"></span>
+      <button type="button" id="next-page">Next</button>
+    </nav>
   </main>
   <script>
     window.WEARO_CATALOGUE_READ_ONLY = false;
@@ -77,9 +85,16 @@
     const grid = document.querySelector('#grid');
     const empty = document.querySelector('#empty');
     const summary = document.querySelector('#summary');
+    const pagination = document.querySelector('#pagination');
+    const previousPage = document.querySelector('#previous-page');
+    const nextPage = document.querySelector('#next-page');
+    const pageStatus = document.querySelector('#page-status');
     const generationPanel = document.querySelector('#generation-panel');
     const generationForm = document.querySelector('#generation-form');
     const generationStatus = document.querySelector('#generation-status');
+    const pageSize = 48;
+    let currentPage = 1;
+    let totalItems = 0;
     let generationPoller = null;
     const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
     const value = (item, key) => escapeHtml(item[key] || '');
@@ -95,7 +110,10 @@
     async function loadSummary() {
       const response = await fetch('/api/summary');
       const data = await response.json();
-      summary.innerHTML = `<strong>${data.total}</strong> catalogue records · ${data.states.map((state) => `${state.approval_state}/${state.image_state}: ${state.count}`).join(' · ')}`;
+      const readyImages = data.states
+        .filter((state) => state.image_state === 'READY')
+        .reduce((count, state) => count + Number(state.count), 0);
+      summary.innerHTML = `<strong>${readyImages} / ${data.total}</strong> images ready · ${data.states.map((state) => `${state.approval_state}/${state.image_state}: ${state.count}`).join(' · ')}`;
     }
     function showGenerationStatus(job) {
       const progress = `${job.completed_count}/${job.requested_count}`;
@@ -146,12 +164,29 @@
       const actions = window.WEARO_CATALOGUE_READ_ONLY ? '<p>Read-only production preview</p>' : `<div class="actions"><button class="approve" data-action="approve" data-code="${code}">Approve</button><button class="reject" data-action="reject" data-code="${code}">Reject</button><button data-action="reset" data-code="${code}">Regenerate</button><button class="delete" data-action="delete" data-code="${code}">Delete</button></div>`;
       return `<article class="card" data-code="${code}"><div class="preview">${image}<span class="badge">Batch ${value(item, 'generation_batch')} · ${value(item, 'approval_state')}</span></div><div class="content"><h2>${code}</h2><p>${value(item, 'title')}</p><div class="meta"><span class="tag">${value(item, 'catalogue_group')}</span><span class="tag">${value(item, 'neckline')}</span><span class="tag">${value(item, 'sleeve')}</span><span class="tag">${value(item, 'embellishment')}</span><span class="tag">${colourValue(item)}</span></div><p>${value(item, 'image_state')}</p><p>Wearo model wearing this design: front · back · side · detail</p>${actions}</div></article>`;
     }
-    async function loadItems() {
+    function updatePagination() {
+      const pageCount = Math.max(1, Math.ceil(totalItems / pageSize));
+      pagination.hidden = totalItems <= pageSize;
+      previousPage.disabled = currentPage <= 1;
+      nextPage.disabled = currentPage >= pageCount;
+      pageStatus.textContent = `Page ${currentPage} of ${pageCount} · ${totalItems} matching`;
+    }
+    async function loadItems(page = currentPage) {
+      currentPage = Math.max(1, page);
       const params = new URLSearchParams(new FormData(form));
+      params.set('limit', pageSize);
+      params.set('offset', (currentPage - 1) * pageSize);
       const response = await fetch(`/api/items?${params}`);
       const data = await response.json();
+      totalItems = Number(data.total) || 0;
+      const pageCount = Math.max(1, Math.ceil(totalItems / pageSize));
+      if (currentPage > pageCount) {
+        currentPage = pageCount;
+        return loadItems(currentPage);
+      }
       grid.innerHTML = data.items.map(card).join('');
       empty.hidden = data.items.length !== 0;
+      updatePagination();
       grid.querySelectorAll('[data-action]').forEach((button) => button.addEventListener('click', () => action(button.dataset.action, button.dataset.code)));
     }
     async function action(type, code) {
@@ -161,8 +196,10 @@
       if (!response.ok) alert((await response.json()).detail || 'Action failed');
       await Promise.all([loadSummary(), loadItems()]);
     }
-    form.addEventListener('submit', (event) => { event.preventDefault(); loadItems(); });
-    document.querySelector('#clear').addEventListener('click', () => { form.reset(); loadItems(); });
+    form.addEventListener('submit', (event) => { event.preventDefault(); currentPage = 1; loadItems(); });
+    document.querySelector('#clear').addEventListener('click', () => { form.reset(); currentPage = 1; loadItems(); });
+    previousPage.addEventListener('click', () => loadItems(currentPage - 1));
+    nextPage.addEventListener('click', () => loadItems(currentPage + 1));
     if (window.WEARO_CATALOGUE_GENERATION_ENABLED) {
       generationPanel.hidden = false;
       generationForm.addEventListener('submit', startGeneration);
