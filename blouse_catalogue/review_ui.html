@@ -45,6 +45,9 @@
     .pagination { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; margin-top: 22px; }
     .pagination button:disabled { cursor: not-allowed; opacity: .45; }
     .page-status { color: var(--muted); }
+    .range-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .range-controls input { min-width: 105px; flex: 0 1 115px; }
+    .range-status { color: var(--muted); }
   </style>
 </head>
 <body>
@@ -61,6 +64,12 @@
     </section>
     <form class="toolbar" id="filters">
       <input name="q" placeholder="Search colour, neckline, embroidery, model…" />
+      <div class="range-controls" aria-label="Model number range">
+        <label for="model-start">From</label>
+        <input id="model-start" type="number" min="1" placeholder="450" aria-label="Starting model number" />
+        <label for="model-end">to</label>
+        <input id="model-end" type="number" min="1" placeholder="550" aria-label="Ending model number" />
+      </div>
       <select name="catalogue_group"><option value="">All themes</option></select>
       <select name="neckline"><option value="">All necklines</option></select>
       <select name="sleeve"><option value="">All sleeves</option></select>
@@ -69,6 +78,7 @@
       <select name="image_state"><option value="">All image states</option><option>NOT_GENERATED</option><option>GENERATING</option><option>READY</option><option>FAILED</option></select>
       <button class="primary" type="submit">Search</button>
       <button type="button" id="clear">Clear</button>
+      <span class="range-status" id="range-status" role="status"></span>
     </form>
     <section class="grid" id="grid"></section>
     <div class="empty" id="empty" hidden>No catalogue items match these filters.</div>
@@ -89,6 +99,9 @@
     const previousPage = document.querySelector('#previous-page');
     const nextPage = document.querySelector('#next-page');
     const pageStatus = document.querySelector('#page-status');
+    const modelStart = document.querySelector('#model-start');
+    const modelEnd = document.querySelector('#model-end');
+    const rangeStatus = document.querySelector('#range-status');
     const generationPanel = document.querySelector('#generation-panel');
     const generationForm = document.querySelector('#generation-form');
     const generationStatus = document.querySelector('#generation-status');
@@ -171,11 +184,35 @@
       nextPage.disabled = currentPage >= pageCount;
       pageStatus.textContent = `Page ${currentPage} of ${pageCount} · ${totalItems} matching`;
     }
+    function readModelRange() {
+      const start = modelStart.value === '' ? null : Number(modelStart.value);
+      const end = modelEnd.value === '' ? null : Number(modelEnd.value);
+      if ((start !== null && !Number.isInteger(start)) || (end !== null && !Number.isInteger(end))) {
+        return { error: 'Enter whole model numbers.' };
+      }
+      if (start !== null && start < 1 || end !== null && end < 1) {
+        return { error: 'Model numbers must be at least 1.' };
+      }
+      if (start !== null && end !== null && start > end) {
+        return { error: 'The starting model number must not exceed the ending number.' };
+      }
+      return { start, end };
+    }
     async function loadItems(page = currentPage) {
       currentPage = Math.max(1, page);
+      const range = readModelRange();
+      if (range.error) {
+        rangeStatus.textContent = range.error;
+        return;
+      }
+      rangeStatus.textContent = range.start !== null || range.end !== null
+        ? `Models ${range.start ?? 1}–${range.end ?? 'last'}`
+        : '';
       const params = new URLSearchParams(new FormData(form));
       params.set('limit', pageSize);
       params.set('offset', (currentPage - 1) * pageSize);
+      if (range.start !== null) params.set('model_start', range.start);
+      if (range.end !== null) params.set('model_end', range.end);
       const response = await fetch(`/api/items?${params}`);
       const data = await response.json();
       totalItems = Number(data.total) || 0;
@@ -197,7 +234,7 @@
       await Promise.all([loadSummary(), loadItems()]);
     }
     form.addEventListener('submit', (event) => { event.preventDefault(); currentPage = 1; loadItems(); });
-    document.querySelector('#clear').addEventListener('click', () => { form.reset(); currentPage = 1; loadItems(); });
+    document.querySelector('#clear').addEventListener('click', () => { form.reset(); modelStart.value = ''; modelEnd.value = ''; currentPage = 1; loadItems(); });
     previousPage.addEventListener('click', () => loadItems(currentPage - 1));
     nextPage.addEventListener('click', () => loadItems(currentPage + 1));
     if (window.WEARO_CATALOGUE_GENERATION_ENABLED) {

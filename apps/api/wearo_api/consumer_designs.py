@@ -16,6 +16,7 @@ from .consent import ConsentError, ConsentService
 from .media_runtime import PostgresMediaRuntime
 from .render_provider import OpenAIImageDesignAdapter, ProviderError, RenderResponse
 from .retention import LifecycleError, RetentionService
+from .tenant_scope import TenantScopeError, require_tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,21 @@ class ConsumerDesignService:
         self.consents = consents
         self.enforce_free_allowance = enforce_free_allowance
 
+    def ensure_tenant_access(
+        self, *, principal_id: UUID, account_id: UUID, tenant_id: UUID
+    ) -> None:
+        with self.engine.connect() as connection:
+            try:
+                scope = require_tenant_scope(connection, principal_id, tenant_id)
+            except TenantScopeError:
+                raise ConsumerDesignError(
+                    "DESIGN_UNAVAILABLE", "Designs are unavailable for this boutique."
+                ) from None
+        if scope.account_id != account_id:
+            raise ConsumerDesignError(
+                "DESIGN_UNAVAILABLE", "Designs are unavailable for this boutique."
+            )
+
     def allowance(
         self,
         account_id: UUID,
@@ -312,6 +328,7 @@ class ConsumerDesignService:
         *,
         account_id: UUID,
         principal_id: UUID,
+        tenant_id: UUID | None = None,
         category: DesignCategory,
         prompt: str,
         customization: dict[str, str],
@@ -320,6 +337,10 @@ class ConsumerDesignService:
         design_mode: DesignMode = "STANDARD",
         reference_roles: list[DesignReferenceRole] | None = None,
     ) -> dict[str, object]:
+        if tenant_id is not None:
+            self.ensure_tenant_access(
+                principal_id=principal_id, account_id=account_id, tenant_id=tenant_id
+            )
         key = idempotency_key.strip()
         if not key or len(key) > 100:
             raise ConsumerDesignError(
@@ -346,9 +367,10 @@ class ConsumerDesignService:
                 connection.execute(
                     text(
                         """SELECT * FROM consumer_designs
-                       WHERE account_id=:account AND idempotency_key=:key"""
+                       WHERE account_id=:account AND idempotency_key=:key
+                         AND tenant_id IS NOT DISTINCT FROM :tenant"""
                     ),
-                    {"account": account_id, "key": key},
+                    {"account": account_id, "key": key, "tenant": tenant_id},
                 )
                 .mappings()
                 .one_or_none()
@@ -358,14 +380,15 @@ class ConsumerDesignService:
             connection.execute(
                 text(
                     """INSERT INTO consumer_designs
-                       (design_id, account_id, principal_id, category, prompt, customization,
+                       (design_id, account_id, tenant_id, principal_id, category, prompt, customization,
                         reference_asset_ids, status, idempotency_key, expires_at)
-                       VALUES (:id,:account,:principal,:category,:prompt,CAST(:customization AS jsonb),
+                       VALUES (:id,:account,:tenant,:principal,:category,:prompt,CAST(:customization AS jsonb),
                                CAST(:references AS jsonb),'GENERATING',:key,now() + interval '365 days')"""
                 ),
                 {
                     "id": design_id,
                     "account": account_id,
+                    "tenant": tenant_id,
                     "principal": principal_id,
                     "category": category,
                     "prompt": prompt.strip(),
@@ -503,7 +526,14 @@ class ConsumerDesignService:
         except (ProfileError, ConsentError):
             return None
 
-    def list(self, account_id: UUID, *, page: int = 1, page_size: int = 12) -> dict[str, object]:
+    def list(
+        self,
+        account_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 12,
+        tenant_id: UUID | None = None,
+    ) -> dict[str, object]:
         if page < 1 or not 1 <= page_size <= 50:
             raise ConsumerDesignError("INVALID_DESIGN_PAGE", "Invalid design page.")
         offset = (page - 1) * page_size
@@ -511,18 +541,26 @@ class ConsumerDesignService:
             count = int(
                 connection.execute(
                     text(
-                        "SELECT count(*) FROM consumer_designs WHERE account_id=:account AND status='READY'"
+                        "SELECT count(*) FROM consumer_designs WHERE account_id=:account"
+                        " AND status='READY' AND tenant_id IS NOT DISTINCT FROM :tenant"
                     ),
-                    {"account": account_id},
+                    {"account": account_id, "tenant": tenant_id},
                 ).scalar_one()
             )
             rows = (
                 connection.execute(
                     text(
-                        """SELECT * FROM consumer_designs WHERE account_id=:account AND status='READY'
-                       ORDER BY created_at DESC, design_id DESC LIMIT :limit OFFSET :offset"""
+                        """SELECT * FROM consumer_designs
+                        WHERE account_id=:account AND status='READY'
+                          AND tenant_id IS NOT DISTINCT FROM :tenant
+                        ORDER BY created_at DESC, design_id DESC LIMIT :limit OFFSET :offset"""
                     ),
-                    {"account": account_id, "limit": page_size, "offset": offset},
+                    {
+                        "account": account_id,
+                        "tenant": tenant_id,
+                        "limit": page_size,
+                        "offset": offset,
+                    },
                 )
                 .mappings()
                 .all()
@@ -536,16 +574,17 @@ class ConsumerDesignService:
             "retention_days": 365,
         }
 
-    def delete(self, account_id: UUID, design_id: UUID) -> None:
+    def delete(self, account_id: UUID, design_id: UUID, *, tenant_id: UUID | None = None) -> None:
         with self.engine.begin() as connection:
             row = (
                 connection.execute(
                     text(
                         """UPDATE consumer_designs SET status='DELETED', updated_at=now()
                        WHERE design_id=:design AND account_id=:account AND status <> 'DELETED'
+                         AND tenant_id IS NOT DISTINCT FROM :tenant
                        RETURNING result_asset_id, reference_asset_ids"""
                     ),
-                    {"design": design_id, "account": account_id},
+                    {"design": design_id, "account": account_id, "tenant": tenant_id},
                 )
                 .mappings()
                 .one_or_none()
@@ -738,6 +777,7 @@ class ConsumerDesignService:
         reference_asset_ids = value["reference_asset_ids"] or []
         return {
             "design_id": value["design_id"],
+            "tenant_id": value.get("tenant_id"),
             "category": value["category"],
             "prompt": value["prompt"],
             "customization": value["customization"] or {},

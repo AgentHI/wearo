@@ -7,7 +7,7 @@ from blouse_catalogue.generate_images import (
     load_model_reference,
     parse_views,
 )
-from blouse_catalogue.review_server import parse_search_filters
+from blouse_catalogue.review_server import parse_search_filters, search_terms
 
 
 def test_image_keys_and_urls_are_stable() -> None:
@@ -102,3 +102,20 @@ def test_natural_language_search_maps_to_predefined_filters() -> None:
         "sleeve": "SHORT",
         "embellishment": "ZARI",
     }
+
+
+def test_natural_language_search_supports_aliases_and_all_filter_groups() -> None:
+    assert parse_search_filters(
+        "modern blouse with a sweetheart neckline, three-quarter sleeves, and mirror work"
+    ) == {
+        "catalogue_group": "CONTEMPORARY_STATEMENT",
+        "neckline": "SWEETHEART",
+        "sleeve": "THREE_QUARTER",
+        "embellishment": "MIRROR",
+    }
+
+
+def test_natural_language_search_removes_filter_words_before_text_matching() -> None:
+    assert search_terms("festive blouse for a ruby saree with boat neck and zardozi") == [
+        "ruby"
+    ]

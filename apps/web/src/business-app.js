@@ -87,6 +87,7 @@ function smartAdsMark(className = "") {
 const sections = [
   ["dashboard", "Overview", "▦"],
   ["customers", "Users", "♙"],
+  ["designs", "Design Studio", "✦"],
   ["smart-ads", "SmartCampaigns", smartAdsMark("smart-ads-mark--nav")],
   ["stores", "Stores", "⌂"],
   ["agents", "Agent transfers", "♧"],
@@ -447,6 +448,81 @@ function customersView() {
       <div id="customer-list" class="customer-list" aria-live="polite"></div>
       <nav class="customer-pagination" aria-label="Customer pages"><button id="customer-previous" class="button button--quiet" type="button">Previous</button><span id="customer-page">Page 1</span><button id="customer-next" class="button button--quiet" type="button">Next</button></nav>
     </section>`;
+}
+
+function businessDesignsView() {
+  return `
+    <header class="page-heading"><div><p class="eyebrow">Boutique workspace</p><h1>Design Studio</h1><p>Create blouse concepts for this boutique. Saved designs are private to this workspace.</p></div></header>
+    <section class="panel business-design-studio">
+      <form id="business-design-form">
+        <div class="panel__heading"><div><h2>Create a blouse design</h2><p>The shared pre-catalogue remains available to every business. Your custom designs do not.</p></div></div>
+        <div class="business-design-fields">
+          <label>Saree reference <small>Optional</small><input name="saree" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+          <label>Blouse reference <small>Optional</small><input name="blouse" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+          <label>Design request <small>Optional</small><textarea name="prompt" maxlength="2000" rows="4" placeholder="Festive silk blouse with a boat neck, elbow sleeves, and antique gold embroidery"></textarea></label>
+          <div class="business-design-options"><label>Neck<select name="neck"><option value="">Choose a neck style</option><option>Round neck</option><option>V-neck</option><option>Boat neck</option><option>Square neck</option><option>Sweetheart neck</option></select></label><label>Sleeves<select name="sleeves"><option value="">Choose sleeves</option><option>Sleeveless</option><option>Short sleeves</option><option>Elbow sleeves</option><option>Three-quarter sleeves</option><option>Full sleeves</option><option>Puff sleeves</option></select></label><label>Embroidery<select name="embroidery"><option value="">Choose embroidery</option><option>Threadwork</option><option>Zardozi</option><option>Sequin work</option><option>Mirror work</option><option>Beadwork</option></select></label></div>
+        </div>
+        <button class="button button--primary" type="submit">Create private design</button>
+        <p id="business-design-status" class="form-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section class="panel business-design-library"><div class="panel__heading"><div><h2>This boutique’s designs</h2><p>Only members of this boutique workspace can view these results.</p></div><span id="business-design-count" class="status-chip">Loading</span></div><div id="business-design-list" class="business-design-grid" aria-live="polite">Loading designs…</div></section>`;
+}
+
+async function setupBusinessDesigns() {
+  const tenantId = localStorage.getItem("wearo_business_tenant_id");
+  const form = document.querySelector("#business-design-form");
+  const list = document.querySelector("#business-design-list");
+  const count = document.querySelector("#business-design-count");
+  const status = document.querySelector("#business-design-status");
+  if (!tenantId || !form || !list) return;
+  const imageUrl = (assetId) => `${API_BASE}/business/tenants/${encodeURIComponent(tenantId)}/design-assets/${encodeURIComponent(assetId)}`;
+  const load = async () => {
+    try {
+      const result = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/designs?page=1&page_size=50`);
+      count.textContent = `${result.saved_design_count || 0} design${result.saved_design_count === 1 ? "" : "s"}`;
+      list.innerHTML = result.items.length
+        ? result.items.map((item) => `<article class="business-design-card"><img src="${imageUrl(item.result_asset_id)}" alt="${escapeHtml(item.category)} design" loading="lazy" /><div><strong>${escapeHtml(item.category)}</strong><p>${escapeHtml(item.prompt || "Custom boutique design")}</p><button class="button button--quiet" type="button" data-delete-business-design="${escapeHtml(item.design_id)}">Delete</button></div></article>`).join("")
+        : "No private designs yet.";
+      list.querySelectorAll("[data-delete-business-design]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/designs/${encodeURIComponent(button.dataset.deleteBusinessDesign)}`, { method: "DELETE" });
+            await load();
+          } catch (error) { status.textContent = error.message; button.disabled = false; }
+        });
+      });
+    } catch (error) { list.textContent = error.message; }
+  };
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    status.textContent = "Uploading references and generating your private design…";
+    try {
+      const references = [];
+      for (const [name, role] of [["saree", "SAREE"], ["blouse", "BLOUSE"]]) {
+        const file = form.elements[name].files[0];
+        if (!file) continue;
+        const body = new FormData();
+        body.append("image", file);
+        const uploaded = await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/design-assets`, { method: "POST", body });
+        references.push({ asset_id: uploaded.asset_id, role });
+      }
+      const customization = Object.fromEntries(["neck", "sleeves", "embroidery"].map((name) => [name, form.elements[name].value]).filter(([, value]) => value));
+      await businessApi(`/business/tenants/${encodeURIComponent(tenantId)}/designs`, {
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ category: "BLOUSE", prompt: form.elements.prompt.value.trim(), customization, reference_asset_ids: references.map((item) => item.asset_id), reference_roles: references.map((item) => item.role) }),
+      });
+      form.reset();
+      status.textContent = "Private design created for this boutique.";
+      await load();
+    } catch (error) { status.textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
+  await load();
 }
 
 async function loadCustomers({ page = 1, search = "" } = {}) {
@@ -2181,6 +2257,7 @@ function attachBusinessInteractions(section) {
     refresh();
   }
   if (section === "smart-ads") setupSmartAds();
+  if (section === "designs") setupBusinessDesigns();
   if (section === "settings") {
     setupBusinessAdminPanels();
     setupTryOnAvailability();
@@ -2362,6 +2439,7 @@ export function renderBusinessApp(root, pathname) {
   const views = {
     dashboard: dashboardView,
     customers: customersView,
+    designs: businessDesignsView,
     "smart-ads": smartAdsView,
     stores: storesView,
     agents: agentsView,

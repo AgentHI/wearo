@@ -4552,6 +4552,144 @@ def create_app(
         container.consumer_designs.delete(session.account_id, design_id)
         return {"ok": True}
 
+    @app.get("/api/v1/business/tenants/{tenant_id}/design-allowance")
+    def business_design_allowance(
+        tenant_id: UUID,
+        request: Request,
+        category: Annotated[Literal["BLOUSE", "LEHENGA"] | None, Query()] = None,
+        reference_count: Annotated[int | None, Query(ge=0, le=2)] = None,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.ensure_tenant_access(
+            principal_id=session.principal_id,
+            account_id=session.account_id,
+            tenant_id=tenant_id,
+        )
+        return container.consumer_designs.allowance(
+            session.account_id, category=category, reference_count=reference_count
+        ).json()
+
+    @app.get("/api/v1/business/tenants/{tenant_id}/designs")
+    def list_business_designs(
+        tenant_id: UUID,
+        request: Request,
+        page: Annotated[int, Query(ge=1)] = 1,
+        page_size: Annotated[int, Query(ge=1, le=50)] = 12,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.ensure_tenant_access(
+            principal_id=session.principal_id,
+            account_id=session.account_id,
+            tenant_id=tenant_id,
+        )
+        return container.consumer_designs.list(
+            session.account_id, page=page, page_size=page_size, tenant_id=tenant_id
+        )
+
+    @app.post("/api/v1/business/tenants/{tenant_id}/designs", status_code=201)
+    def create_business_design(
+        tenant_id: UUID,
+        body: ConsumerDesignBody,
+        request: Request,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, object]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        return container.consumer_designs.create(
+            account_id=session.account_id,
+            principal_id=session.principal_id,
+            tenant_id=tenant_id,
+            category=body.category,
+            design_mode=body.design_mode,
+            prompt=body.prompt,
+            customization=body.customization,
+            reference_asset_ids=body.reference_asset_ids,
+            reference_roles=body.reference_roles or None,
+            idempotency_key=idempotency_key,
+        )
+
+    @app.delete("/api/v1/business/tenants/{tenant_id}/designs/{design_id}", status_code=202)
+    def delete_business_design(
+        tenant_id: UUID,
+        design_id: UUID,
+        request: Request,
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, bool]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.ensure_tenant_access(
+            principal_id=session.principal_id,
+            account_id=session.account_id,
+            tenant_id=tenant_id,
+        )
+        container.consumer_designs.delete(session.account_id, design_id, tenant_id=tenant_id)
+        return {"ok": True}
+
+    @app.post("/api/v1/business/tenants/{tenant_id}/design-assets", status_code=201)
+    async def upload_business_design_asset(
+        tenant_id: UUID,
+        request: Request,
+        image: Annotated[UploadFile, File()],
+        x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
+    ) -> dict[str, Any]:
+        session = _authenticate_business(request, container, mutation=True, csrf_token=x_csrf_token)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.ensure_tenant_access(
+            principal_id=session.principal_id,
+            account_id=session.account_id,
+            tenant_id=tenant_id,
+        )
+        content = await image.read(container.media.maximum_bytes + 1)
+        stored = container.media.store(
+            session.account_id,
+            kind="DESIGN_REFERENCE",
+            content=content,
+            content_type=image.content_type or "",
+        )
+        return asdict(stored)
+
+    @app.get("/api/v1/business/tenants/{tenant_id}/design-assets/{asset_id}")
+    def read_business_design_asset(
+        tenant_id: UUID, asset_id: UUID, request: Request
+    ) -> Response:
+        session = _authenticate_business(request, container)
+        if container.consumer_designs is None:
+            raise ApiProblem(503, "DESIGN_UNAVAILABLE", "Design Studio is unavailable.")
+        container.consumer_designs.ensure_tenant_access(
+            principal_id=session.principal_id,
+            account_id=session.account_id,
+            tenant_id=tenant_id,
+        )
+        with container.engine.connect() as connection:
+            linked = connection.execute(
+                text(
+                    """SELECT EXISTS(
+                        SELECT 1 FROM consumer_designs
+                        WHERE account_id=:account AND tenant_id=:tenant
+                          AND status <> 'DELETED'
+                          AND (result_asset_id=:asset OR reference_asset_ids ? :asset_text)
+                    )"""
+                ),
+                {
+                    "account": session.account_id,
+                    "tenant": tenant_id,
+                    "asset": asset_id,
+                    "asset_text": str(asset_id),
+                },
+            ).scalar_one()
+        if not linked:
+            raise ApiProblem(404, "ASSET_UNAVAILABLE", "Private asset is unavailable.")
+        content, content_type = container.media.read_owned(asset_id, session.account_id)
+        return Response(content=content, media_type=content_type)
+
     @app.get("/api/v1/me/measurements/{category}")
     def get_consumer_measurements(category: str, request: Request) -> dict[str, object]:
         session = _authenticate(request, container)

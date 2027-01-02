@@ -2,6 +2,8 @@
 
 This folder defines the full 40,320-structure blouse pre-catalogue for Wearo.
 
+These pre-catalogue records and their generated images are shared discovery content for all business workspaces. Boutique-specific Design Studio results must be created through the authenticated business API; they are tenant-scoped and are not added to this shared pre-catalogue.
+
 The generator creates one record per structural design combination. It does not multiply records by colour or finish. Each record receives one independently assigned deterministic-random dominant cloth colour selected from a pool of 60 elegant colours and one independently assigned embroidery choice from the Design Studio options, so the catalogue variety remains driven by blouse construction while the visual treatments vary. A blouse never uses colour blocking or a multi-colour cloth palette. Body-type and personality fields are intentionally absent from this first version.
 
 The catalogue contains every structural cross-product of 12 silhouette families, 14 necklines, 15 sleeve styles, and 16 back constructions: `12 × 14 × 15 × 16 = 40,320`. Colour and finish are attributes on each design, not additional combinations. The ordering starts with different silhouette families so the first review batch is not visually repetitive.
@@ -32,7 +34,7 @@ By default the model reference is `apps/web/public/tryon-assets/blouse/lotus-mus
 
 ## Temporary review UI
 
-The review service is deliberately separate from the main Wearo API and reads/writes only `blouse_catalogue_items` and `blouse_catalogue_images`. Keep it bound to localhost while reviewing. Each ready card shows the Wearo model wearing the same generated blouse from the front, back, side, and close-up detail views.
+The review service is deliberately separate from the main Wearo API and reads/writes only `blouse_catalogue_items` and `blouse_catalogue_images`. Keep it bound to localhost while reviewing. Each ready card shows the Wearo model wearing the same generated blouse from the front, back, side, and close-up detail views. The review UI supports a model-number range, so entering `450` to `550` browses `BL-0450` through `BL-0550` while retaining pagination and other filters.
 
 ```bash
 python -m blouse_catalogue.review_server
@@ -54,6 +56,12 @@ ssh -N -L 8791:127.0.0.1:8791 deploy@YOUR_PRODUCTION_HOST
 ```
 
 Then browse `http://127.0.0.1:8791`. Do not bind this temporary service to `0.0.0.0` or expose its port through a public load balancer. The read-only mode hides mutation controls and rejects approval, regeneration, deletion, and clear requests server-side.
+
+The same range is available through the API:
+
+```bash
+curl -s 'http://127.0.0.1:8791/api/items?model_start=450&model_end=550&limit=100' | jq '{total, items: [.items[].model_code]}'
+```
 
 To allow image generation from the UI while keeping approval, regeneration, deletion, and clear actions disabled, start it with `--allow-generation` in the background:
 

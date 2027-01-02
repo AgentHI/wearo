@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -35,6 +36,66 @@ OPTION_QUERIES = {
     "embellishment": "SELECT DISTINCT embellishment FROM blouse_catalogue_items "
     "WHERE embellishment IS NOT NULL ORDER BY embellishment",
 }
+ITEMS_QUERY = """
+    SELECT item_id, model_code, generation_batch, title, catalogue_group, silhouette,
+        neckline, sleeve, back_style, embellishment, recommended_fabrics, colourway,
+        search_terms, attributes, approval_state, image_state, generation_model,
+        generation_metadata
+    FROM blouse_catalogue_items
+    WHERE (:search_term_0 = '' OR (model_code ILIKE :search_term_0 OR title ILIKE :search_term_0
+        OR colourway::text ILIKE :search_term_0 OR search_terms::text ILIKE :search_term_0))
+        AND (:search_term_1 = '' OR (model_code ILIKE :search_term_1 OR title ILIKE :search_term_1
+            OR colourway::text ILIKE :search_term_1 OR search_terms::text ILIKE :search_term_1))
+        AND (:search_term_2 = '' OR (model_code ILIKE :search_term_2 OR title ILIKE :search_term_2
+            OR colourway::text ILIKE :search_term_2 OR search_terms::text ILIKE :search_term_2))
+        AND (:search_term_3 = '' OR (model_code ILIKE :search_term_3 OR title ILIKE :search_term_3
+            OR colourway::text ILIKE :search_term_3 OR search_terms::text ILIKE :search_term_3))
+        AND (:search_term_4 = '' OR (model_code ILIKE :search_term_4 OR title ILIKE :search_term_4
+            OR colourway::text ILIKE :search_term_4 OR search_terms::text ILIKE :search_term_4))
+        AND (:search_term_5 = '' OR (model_code ILIKE :search_term_5 OR title ILIKE :search_term_5
+            OR colourway::text ILIKE :search_term_5 OR search_terms::text ILIKE :search_term_5))
+        AND (:search_term_6 = '' OR (model_code ILIKE :search_term_6 OR title ILIKE :search_term_6
+            OR colourway::text ILIKE :search_term_6 OR search_terms::text ILIKE :search_term_6))
+        AND (:search_term_7 = '' OR (model_code ILIKE :search_term_7 OR title ILIKE :search_term_7
+            OR colourway::text ILIKE :search_term_7 OR search_terms::text ILIKE :search_term_7))
+        AND (:catalogue_group = '' OR catalogue_group = :catalogue_group)
+        AND (:neckline = '' OR neckline = :neckline)
+        AND (:sleeve = '' OR sleeve = :sleeve)
+        AND (:embellishment = '' OR embellishment = :embellishment)
+        AND (:approval_state = '' OR approval_state = :approval_state)
+        AND (:image_state = '' OR image_state = :image_state)
+        AND (:model_start = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) >= :model_start)
+        AND (:model_end = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) <= :model_end)
+    ORDER BY model_code LIMIT :limit OFFSET :offset
+"""
+COUNT_QUERY = """
+    SELECT count(*)
+    FROM blouse_catalogue_items
+    WHERE (:search_term_0 = '' OR (model_code ILIKE :search_term_0 OR title ILIKE :search_term_0
+        OR colourway::text ILIKE :search_term_0 OR search_terms::text ILIKE :search_term_0))
+        AND (:search_term_1 = '' OR (model_code ILIKE :search_term_1 OR title ILIKE :search_term_1
+            OR colourway::text ILIKE :search_term_1 OR search_terms::text ILIKE :search_term_1))
+        AND (:search_term_2 = '' OR (model_code ILIKE :search_term_2 OR title ILIKE :search_term_2
+            OR colourway::text ILIKE :search_term_2 OR search_terms::text ILIKE :search_term_2))
+        AND (:search_term_3 = '' OR (model_code ILIKE :search_term_3 OR title ILIKE :search_term_3
+            OR colourway::text ILIKE :search_term_3 OR search_terms::text ILIKE :search_term_3))
+        AND (:search_term_4 = '' OR (model_code ILIKE :search_term_4 OR title ILIKE :search_term_4
+            OR colourway::text ILIKE :search_term_4 OR search_terms::text ILIKE :search_term_4))
+        AND (:search_term_5 = '' OR (model_code ILIKE :search_term_5 OR title ILIKE :search_term_5
+            OR colourway::text ILIKE :search_term_5 OR search_terms::text ILIKE :search_term_5))
+        AND (:search_term_6 = '' OR (model_code ILIKE :search_term_6 OR title ILIKE :search_term_6
+            OR colourway::text ILIKE :search_term_6 OR search_terms::text ILIKE :search_term_6))
+        AND (:search_term_7 = '' OR (model_code ILIKE :search_term_7 OR title ILIKE :search_term_7
+            OR colourway::text ILIKE :search_term_7 OR search_terms::text ILIKE :search_term_7))
+        AND (:catalogue_group = '' OR catalogue_group = :catalogue_group)
+        AND (:neckline = '' OR neckline = :neckline)
+        AND (:sleeve = '' OR sleeve = :sleeve)
+        AND (:embellishment = '' OR embellishment = :embellishment)
+        AND (:approval_state = '' OR approval_state = :approval_state)
+        AND (:image_state = '' OR image_state = :image_state)
+        AND (:model_start = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) >= :model_start)
+        AND (:model_end = 0 OR CAST(SUBSTRING(model_code FROM 4) AS integer) <= :model_end)
+"""
 
 
 class ApprovalRequest(BaseModel):
@@ -152,36 +213,143 @@ class GenerationJobManager:
         self.executor.shutdown(wait=False, cancel_futures=True)
 
 
+SEARCH_FILTER_MAPPINGS = (
+    ("three quarter sleeves", "sleeve", "THREE_QUARTER"),
+    ("three quarter sleeve", "sleeve", "THREE_QUARTER"),
+    ("cold shoulder sleeves", "sleeve", "COLD_SHOULDER"),
+    ("cold shoulder sleeve", "sleeve", "COLD_SHOULDER"),
+    ("off shoulder neck", "neckline", "OFF_SHOULDER"),
+    ("one shoulder neck", "neckline", "ONE_SHOULDER"),
+    ("thread embroidery", "embellishment", "THREAD"),
+    ("thread work", "embellishment", "THREAD"),
+    ("mirror work", "embellishment", "MIRROR"),
+    ("pearl bead work", "embellishment", "PEARL_BEAD"),
+    ("pearl and bead work", "embellishment", "PEARL_BEAD"),
+    ("lace applique", "embellishment", "LACE_APPLIQUE"),
+    ("plain piping", "embellishment", "PLAIN_PIPING"),
+    ("contrast piping", "embellishment", "PLAIN_PIPING"),
+    ("round neckline", "neckline", "ROUND"),
+    ("round neck", "neckline", "ROUND"),
+    ("u neckline", "neckline", "U"),
+    ("u neck", "neckline", "U"),
+    ("v neckline", "neckline", "V"),
+    ("v neck", "neckline", "V"),
+    ("square neckline", "neckline", "SQUARE"),
+    ("square neck", "neckline", "SQUARE"),
+    ("sweetheart neckline", "neckline", "SWEETHEART"),
+    ("sweetheart neck", "neckline", "SWEETHEART"),
+    ("boat neckline", "neckline", "BOAT"),
+    ("boat neck", "neckline", "BOAT"),
+    ("high neckline", "neckline", "HIGH"),
+    ("high neck", "neckline", "HIGH"),
+    ("collar neckline", "neckline", "COLLAR"),
+    ("collar neck", "neckline", "COLLAR"),
+    ("halter neckline", "neckline", "HALTER"),
+    ("halter neck", "neckline", "HALTER"),
+    ("off shoulder", "neckline", "OFF_SHOULDER"),
+    ("scoop neck", "neckline", "SCOOP"),
+    ("keyhole neck", "neckline", "KEYHOLE"),
+    ("one shoulder", "neckline", "ONE_SHOULDER"),
+    ("notch neck", "neckline", "NOTCH"),
+    ("sleeveless", "sleeve", "SLEEVELESS"),
+    ("cap sleeves", "sleeve", "CAP"),
+    ("cap sleeve", "sleeve", "CAP"),
+    ("short sleeves", "sleeve", "SHORT"),
+    ("short sleeve", "sleeve", "SHORT"),
+    ("elbow sleeves", "sleeve", "ELBOW"),
+    ("elbow sleeve", "sleeve", "ELBOW"),
+    ("full sleeves", "sleeve", "FULL"),
+    ("full sleeve", "sleeve", "FULL"),
+    ("puff sleeves", "sleeve", "PUFF"),
+    ("puff sleeve", "sleeve", "PUFF"),
+    ("bell sleeves", "sleeve", "BELL"),
+    ("bell sleeve", "sleeve", "BELL"),
+    ("sheer sleeves", "sleeve", "SHEER"),
+    ("sheer sleeve", "sleeve", "SHEER"),
+    ("bishop sleeves", "sleeve", "BISHOP"),
+    ("bishop sleeve", "sleeve", "BISHOP"),
+    ("flutter sleeves", "sleeve", "FLUTTER"),
+    ("flutter sleeve", "sleeve", "FLUTTER"),
+    ("kimono sleeves", "sleeve", "KIMONO"),
+    ("kimono sleeve", "sleeve", "KIMONO"),
+    ("raglan sleeves", "sleeve", "RAGLAN"),
+    ("raglan sleeve", "sleeve", "RAGLAN"),
+    ("lantern sleeves", "sleeve", "LANTERN"),
+    ("lantern sleeve", "sleeve", "LANTERN"),
+    ("printed", "embellishment", "PRINTED"),
+    ("brocade", "embellishment", "BROCADE"),
+    ("zari", "embellishment", "ZARI"),
+    ("zardozi", "embellishment", "ZARDOZI"),
+    ("aari maggam", "embellishment", "AARI_MAGGAM"),
+    ("maggam", "embellishment", "AARI_MAGGAM"),
+    ("sequins", "embellishment", "SEQUIN"),
+    ("sequin", "embellishment", "SEQUIN"),
+    ("pearl work", "embellishment", "PEARL_BEAD"),
+    ("temple embroidery", "embellishment", "TEMPLE"),
+    ("temple work", "embellishment", "TEMPLE"),
+    ("lace applique", "embellishment", "LACE_APPLIQUE"),
+    ("plain blouse", "embellishment", "PLAIN"),
+    ("plain", "embellishment", "PLAIN"),
+    ("wedding", "catalogue_group", "WEDDING_BRIDAL"),
+    ("bridal", "catalogue_group", "WEDDING_BRIDAL"),
+    ("festive", "catalogue_group", "FESTIVE_EMBROIDERED"),
+    ("everyday", "catalogue_group", "CLASSIC_EVERYDAY"),
+    ("classic", "catalogue_group", "CLASSIC_EVERYDAY"),
+    ("heritage", "catalogue_group", "SILK_HERITAGE"),
+    ("silk heritage", "catalogue_group", "SILK_HERITAGE"),
+    ("silk", "catalogue_group", "SILK_HERITAGE"),
+    ("contemporary", "catalogue_group", "CONTEMPORARY_STATEMENT"),
+    ("modern", "catalogue_group", "CONTEMPORARY_STATEMENT"),
+    ("statement", "catalogue_group", "CONTEMPORARY_STATEMENT"),
+)
+
+SEARCH_STOP_WORDS = {
+    "a",
+    "an",
+    "and",
+    "blouse",
+    "blouses",
+    "design",
+    "designs",
+    "find",
+    "for",
+    "look",
+    "looking",
+    "me",
+    "please",
+    "saree",
+    "sarees",
+    "show",
+    "style",
+    "styles",
+    "the",
+    "want",
+    "with",
+}
+
+
+def _normalize_search_query(query: str) -> str:
+    return " ".join(re.sub(r"[-_/]+", " ", query.casefold()).split())
+
+
 def parse_search_filters(query: str) -> dict[str, str]:
-    normalized = " ".join(query.casefold().split())
-    mappings = {
-        "round neck": ("neckline", "ROUND"),
-        "u neck": ("neckline", "U"),
-        "v neck": ("neckline", "V"),
-        "square neck": ("neckline", "SQUARE"),
-        "boat neck": ("neckline", "BOAT"),
-        "short sleeve": ("sleeve", "SHORT"),
-        "short sleeves": ("sleeve", "SHORT"),
-        "elbow sleeve": ("sleeve", "ELBOW"),
-        "elbow sleeves": ("sleeve", "ELBOW"),
-        "full sleeve": ("sleeve", "FULL"),
-        "full sleeves": ("sleeve", "FULL"),
-        "thread embroidery": ("embellishment", "THREAD"),
-        "zari": ("embellishment", "ZARI"),
-        "zardozi": ("embellishment", "ZARDOZI"),
-        "mirror work": ("embellishment", "MIRROR"),
-        "wedding": ("catalogue_group", "WEDDING_BRIDAL"),
-        "bridal": ("catalogue_group", "WEDDING_BRIDAL"),
-        "festive": ("catalogue_group", "FESTIVE_EMBROIDERED"),
-        "everyday": ("catalogue_group", "CLASSIC_EVERYDAY"),
-        "heritage": ("catalogue_group", "SILK_HERITAGE"),
-        "contemporary": ("catalogue_group", "CONTEMPORARY_STATEMENT"),
-    }
+    normalized = _normalize_search_query(query)
     filters: dict[str, str] = {}
-    for phrase, (field, value) in mappings.items():
-        if phrase in normalized:
+    for phrase, field, value in SEARCH_FILTER_MAPPINGS:
+        if re.search(rf"\b{re.escape(phrase)}\b", normalized):
             filters[field] = value
     return filters
+
+
+def search_terms(query: str) -> list[str]:
+    normalized = _normalize_search_query(query)
+    for phrase, _, _ in SEARCH_FILTER_MAPPINGS:
+        normalized = re.sub(rf"\b{re.escape(phrase)}\b", " ", normalized)
+    return [
+        term
+        for term in normalized.split()
+        if term not in SEARCH_STOP_WORDS and len(term) > 1
+    ]
 
 
 def _item_payload(row: Any) -> dict[str, Any]:
@@ -228,9 +396,13 @@ class CatalogueReviewService:
         embellishment: str,
         approval_state: str,
         image_state: str,
+        model_start: int | None,
+        model_end: int | None,
         limit: int,
         offset: int,
     ) -> dict[str, Any]:
+        if model_start is not None and model_end is not None and model_start > model_end:
+            raise HTTPException(status_code=422, detail="model_start must not exceed model_end")
         interpreted = parse_search_filters(query)
         filters = {
             "catalogue_group": catalogue_group or interpreted.get("catalogue_group", ""),
@@ -239,46 +411,19 @@ class CatalogueReviewService:
             "embellishment": embellishment or interpreted.get("embellishment", ""),
         }
         parameters = {
-            "query": query,
-            "pattern": f"%{query}%",
             **filters,
             "approval_state": approval_state,
             "image_state": image_state,
             "limit": min(limit, 100),
             "offset": max(offset, 0),
+            "model_start": model_start or 0,
+            "model_end": model_end or 0,
         }
-        statement = text(
-            """
-            SELECT item_id, model_code, generation_batch, title, catalogue_group, silhouette,
-                neckline, sleeve, back_style, embellishment, recommended_fabrics, colourway,
-                search_terms, attributes, approval_state, image_state, generation_model,
-                generation_metadata
-            FROM blouse_catalogue_items
-            WHERE (:query = '' OR model_code ILIKE :pattern OR title ILIKE :pattern
-                OR colourway::text ILIKE :pattern OR search_terms::text ILIKE :pattern)
-                AND (:catalogue_group = '' OR catalogue_group = :catalogue_group)
-                AND (:neckline = '' OR neckline = :neckline)
-                AND (:sleeve = '' OR sleeve = :sleeve)
-                AND (:embellishment = '' OR embellishment = :embellishment)
-                AND (:approval_state = '' OR approval_state = :approval_state)
-                AND (:image_state = '' OR image_state = :image_state)
-            ORDER BY model_code LIMIT :limit OFFSET :offset
-            """
-        )
-        count_statement = text(
-            """
-            SELECT count(*)
-            FROM blouse_catalogue_items
-            WHERE (:query = '' OR model_code ILIKE :pattern OR title ILIKE :pattern
-                OR colourway::text ILIKE :pattern OR search_terms::text ILIKE :pattern)
-                AND (:catalogue_group = '' OR catalogue_group = :catalogue_group)
-                AND (:neckline = '' OR neckline = :neckline)
-                AND (:sleeve = '' OR sleeve = :sleeve)
-                AND (:embellishment = '' OR embellishment = :embellishment)
-                AND (:approval_state = '' OR approval_state = :approval_state)
-                AND (:image_state = '' OR image_state = :image_state)
-            """
-        )
+        parameters.update({f"search_term_{index}": "" for index in range(8)})
+        for index, term in enumerate(search_terms(query)[:8]):
+            parameters[f"search_term_{index}"] = f"%{term}%"
+        statement = text(ITEMS_QUERY)
+        count_statement = text(COUNT_QUERY)
         with self.engine.connect() as connection:
             items = connection.execute(statement, parameters).mappings().all()
             count = connection.execute(count_statement, parameters).scalar_one()
@@ -466,6 +611,8 @@ def create_app(
         embellishment: str = Query(default=""),
         approval_state: str = Query(default=""),
         image_state: str = Query(default=""),
+        model_start: int | None = Query(default=None, ge=1),
+        model_end: int | None = Query(default=None, ge=1),
         limit: int = Query(default=48, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
@@ -477,6 +624,8 @@ def create_app(
             embellishment=embellishment,
             approval_state=approval_state,
             image_state=image_state,
+            model_start=model_start,
+            model_end=model_end,
             limit=limit,
             offset=offset,
         )

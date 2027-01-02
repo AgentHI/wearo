@@ -170,6 +170,21 @@ def test_design_credit_migration_allows_variable_credit_amounts() -> None:
     assert "free_credits_used + paid_credits_used IN (0,3)" in migration
 
 
+def test_business_designs_are_tenant_scoped_and_pre_catalogue_is_shared() -> None:
+    migration = Path(
+        "apps/api/migrations/versions/20270102_0119_business_design_tenancy.py"
+    ).read_text()
+    service = Path("apps/api/wearo_api/consumer_designs.py").read_text()
+    api = Path("apps/api/wearo_api/http_api.py").read_text()
+    catalogue = Path("blouse_catalogue/README.md").read_text()
+
+    assert 'sa.Column("tenant_id", UUID, nullable=True)' in migration
+    assert "fk_consumer_designs_tenant_account" in migration
+    assert "tenant_id IS NOT DISTINCT FROM :tenant" in service
+    assert '"/api/v1/business/tenants/{tenant_id}/designs"' in api
+    assert "tenant-scoped" in catalogue
+
+
 def test_consumer_shell_wires_the_design_route_and_dynamic_blouse_credit_notice() -> None:
     source = Path("apps/web/src/consumer-app.js").read_text()
 

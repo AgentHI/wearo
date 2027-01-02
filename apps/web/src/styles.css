@@ -2962,6 +2962,27 @@ input:focus, select:focus { border-color: var(--brand-plum); outline: 3px solid 
 .drive-settings__actions #disconnect-google-drive:hover { border-color: #b76070; background: #fff4f5; }
 .drive-settings .status-panel { position: relative; z-index: 1; padding: .72rem .85rem; border: 1px solid rgb(91 36 79 / 8%); }
 
+.business-design-studio, .business-design-library { margin-bottom: 1rem; }
+.business-design-studio form { display: grid; gap: 1rem; }
+.business-design-studio form > .button { width: fit-content; }
+.business-design-fields { display: grid; gap: .85rem; }
+.business-design-fields label, .business-design-options label { display: grid; gap: .35rem; color: var(--ink-charcoal); font-size: .76rem; font-weight: 750; }
+.business-design-fields small { color: var(--ink-mauve); font-weight: 500; }
+.business-design-fields input, .business-design-fields textarea, .business-design-fields select { min-height: 2.7rem; padding: .65rem .75rem; border: 1px solid #ddd3de; border-radius: .7rem; background: #fff; font: inherit; font-weight: 450; }
+.business-design-fields textarea { resize: vertical; }
+.business-design-options { display: grid; gap: .75rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.business-design-grid { display: grid; gap: 1rem; margin-top: 1rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+.business-design-card { overflow: hidden; border: 1px solid var(--border-mauve); border-radius: 1rem; background: #fff; box-shadow: var(--shadow-sm); }
+.business-design-card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--surface-soft); }
+.business-design-card > div { display: grid; gap: .45rem; padding: .85rem; }
+.business-design-card p { margin: 0; color: var(--ink-mauve); font-size: .78rem; line-height: 1.45; }
+.business-design-card .button { width: fit-content; min-height: 2.25rem; margin: 0; font-size: .72rem; }
+
+@media (max-width: 45rem) {
+  .business-design-options { grid-template-columns: 1fr; }
+  .business-design-studio form > .button { width: 100%; }
+}
+
 @media (max-width: 35rem) {
   .drive-settings { gap: 1rem; }
   .drive-settings__heading { align-items: flex-start; }
