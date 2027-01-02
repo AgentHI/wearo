@@ -2,8 +2,15 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
@@ -30,6 +37,117 @@ OPTION_QUERIES = {
 
 class ApprovalRequest(BaseModel):
     approval_state: Literal["APPROVED", "REJECTED"]
+
+
+class GenerationRequest(BaseModel):
+    count: int
+
+
+@dataclass
+class GenerationJob:
+    job_id: UUID
+    requested_count: int
+    status: str = "QUEUED"
+    completed_count: int = 0
+    return_code: int | None = None
+    output: str = ""
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "job_id": str(self.job_id),
+            "requested_count": self.requested_count,
+            "completed_count": self.completed_count,
+            "status": self.status,
+            "return_code": self.return_code,
+            "output": self.output,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "finished_at": self.finished_at.isoformat() if self.finished_at else None,
+        }
+
+
+class GenerationJobManager:
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = project_root
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wearo-catalogue")
+        self.jobs: dict[UUID, GenerationJob] = {}
+        self.lock = threading.Lock()
+
+    def start(self, count: int) -> dict[str, Any]:
+        with self.lock:
+            active = next(
+                (
+                    job
+                    for job in reversed(list(self.jobs.values()))
+                    if job.status in {"QUEUED", "RUNNING"}
+                ),
+                None,
+            )
+            if active is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Generation job {active.job_id} is already running",
+                )
+            job = GenerationJob(job_id=uuid4(), requested_count=count)
+            self.jobs[job.job_id] = job
+            self.executor.submit(self._run, job.job_id)
+            return job.payload()
+
+    def get(self, job_id: UUID) -> dict[str, Any]:
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="Generation job not found")
+            return job.payload()
+
+    def _run(self, job_id: UUID) -> None:
+        with self.lock:
+            job = self.jobs[job_id]
+            job.status = "RUNNING"
+            job.started_at = datetime.now(UTC)
+        command = [
+            sys.executable,
+            "-u",
+            "-m",
+            "blouse_catalogue.generate_images",
+            "--batch-size",
+            str(job.requested_count),
+            "--limit",
+            str(job.requested_count),
+        ]
+        try:
+            process = subprocess.Popen(  # noqa: S603
+                command,
+                cwd=self.project_root,
+                env=os.environ.copy(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            if process.stdout is None:
+                raise RuntimeError("Catalogue generation process did not expose output")
+            for line in process.stdout:
+                with self.lock:
+                    job.output = f"{job.output}{line}"[-12000:]
+                    if line.startswith("BL-") and ": {" in line:
+                        job.completed_count += 1
+            return_code = process.wait()
+            with self.lock:
+                job.return_code = return_code
+                job.status = "SUCCEEDED" if return_code == 0 else "FAILED"
+        except (OSError, RuntimeError) as error:
+            with self.lock:
+                job.return_code = -1
+                job.status = "FAILED"
+                job.output = f"{job.output}{error}\n"[-12000:]
+        finally:
+            with self.lock:
+                self.jobs[job_id].finished_at = datetime.now(UTC)
+
+    def shutdown(self) -> None:
+        self.executor.shutdown(wait=False, cancel_futures=True)
 
 
 def parse_search_filters(query: str) -> dict[str, str]:
@@ -289,22 +407,37 @@ class CatalogueReviewService:
         return {"items": int(item_count), "images": int(image_count)}
 
 
-def create_app(engine: Engine, blobs: PrivateBlobStore, *, read_only: bool = False) -> FastAPI:
+def create_app(
+    engine: Engine,
+    blobs: PrivateBlobStore,
+    *,
+    read_only: bool = False,
+    allow_generation: bool = False,
+) -> FastAPI:
     service = CatalogueReviewService(engine, blobs)
+    generation_jobs = GenerationJobManager(Path(__file__).resolve().parents[1])
     app = FastAPI(title="Wearo temporary blouse catalogue review")
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         html = UI_PATH.read_text(encoding="utf-8")
         mode = "true" if read_only else "false"
+        generation_mode = "true" if allow_generation else "false"
         return html.replace(
             "window.WEARO_CATALOGUE_READ_ONLY = false;",
             f"window.WEARO_CATALOGUE_READ_ONLY = {mode};",
+        ).replace(
+            "window.WEARO_CATALOGUE_GENERATION_ENABLED = false;",
+            f"window.WEARO_CATALOGUE_GENERATION_ENABLED = {generation_mode};",
         )
 
     def require_writable() -> None:
         if read_only:
             raise HTTPException(status_code=403, detail="Catalogue review is read-only")
+
+    def require_generation() -> None:
+        if not allow_generation:
+            raise HTTPException(status_code=403, detail="Background generation is disabled")
 
     @app.get("/api/summary")
     def summary() -> dict[str, Any]:
@@ -343,6 +476,17 @@ def create_app(engine: Engine, blobs: PrivateBlobStore, *, read_only: bool = Fal
         content, mime_type = service.image(model_code, view_type)
         return Response(content=content, media_type=mime_type)
 
+    @app.post("/api/generation", status_code=202)
+    def start_generation(payload: GenerationRequest) -> dict[str, Any]:
+        require_generation()
+        if not 1 <= payload.count <= 100:
+            raise HTTPException(status_code=422, detail="Count must be between 1 and 100")
+        return generation_jobs.start(payload.count)
+
+    @app.get("/api/generation/{job_id}")
+    def generation_status(job_id: UUID) -> dict[str, Any]:
+        return generation_jobs.get(job_id)
+
     @app.patch("/api/items/{model_code}/approval")
     def approval(model_code: str, payload: ApprovalRequest) -> dict[str, Any]:
         require_writable()
@@ -363,6 +507,7 @@ def create_app(engine: Engine, blobs: PrivateBlobStore, *, read_only: bool = Fal
         require_writable()
         return service.clear_catalogue()
 
+    app.add_event_handler("shutdown", generation_jobs.shutdown)
     return app
 
 
@@ -375,6 +520,11 @@ def main() -> None:
         "--read-only",
         action="store_true",
         help="Disable approval, regeneration, deletion, and clear actions",
+    )
+    parser.add_argument(
+        "--allow-generation",
+        action="store_true",
+        help="Allow the UI to start one background image-generation set at a time",
     )
     args = parser.parse_args()
     database_url = os.environ.get("WEARO_DATABASE_URL", "")
@@ -389,7 +539,16 @@ def main() -> None:
     blobs = private_blob_store_from_env()
     import uvicorn
 
-    uvicorn.run(create_app(engine, blobs, read_only=args.read_only), host=args.host, port=args.port)
+    uvicorn.run(
+        create_app(
+            engine,
+            blobs,
+            read_only=args.read_only,
+            allow_generation=args.allow_generation,
+        ),
+        host=args.host,
+        port=args.port,
+    )
 
 
 if __name__ == "__main__":

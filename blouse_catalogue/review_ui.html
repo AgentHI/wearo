@@ -23,6 +23,11 @@
     button.delete { color: #9b3c35; }
     .summary { color: var(--muted); }
     .summary strong { color: var(--plum); }
+    .generation-panel { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 16px; padding: 14px; background: #fff8ed; border: 1px solid #ead5b0; border-radius: 14px; }
+    .generation-panel form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .generation-panel input { min-width: 90px; flex: 0 1 110px; }
+    .generation-status { color: var(--muted); }
+    .generation-status strong { color: var(--plum); }
     .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
     .card { overflow: hidden; background: white; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 8px 25px rgb(53 19 47 / 5%); }
     .preview { position: relative; aspect-ratio: 2 / 3; background: #eee5db; }
@@ -43,6 +48,14 @@
   <header><h1>Blouse Catalogue Review</h1><p>Temporary local workspace for approving Wearo model try-on sheets.</p></header>
   <main>
     <div class="summary" id="summary">Loading catalogue status…</div>
+    <section class="generation-panel" id="generation-panel" hidden>
+      <form id="generation-form">
+        <label for="generation-count">Build next set</label>
+        <input id="generation-count" name="count" type="number" min="1" max="100" value="10" required />
+        <button class="primary" type="submit">Generate images</button>
+      </form>
+      <span class="generation-status" id="generation-status" role="status" aria-live="polite">Enter a count from 1 to 100.</span>
+    </section>
     <form class="toolbar" id="filters">
       <input name="q" placeholder="Search colour, neckline, embroidery, model…" />
       <select name="catalogue_group"><option value="">All themes</option></select>
@@ -59,10 +72,15 @@
   </main>
   <script>
     window.WEARO_CATALOGUE_READ_ONLY = false;
+    window.WEARO_CATALOGUE_GENERATION_ENABLED = false;
     const form = document.querySelector('#filters');
     const grid = document.querySelector('#grid');
     const empty = document.querySelector('#empty');
     const summary = document.querySelector('#summary');
+    const generationPanel = document.querySelector('#generation-panel');
+    const generationForm = document.querySelector('#generation-form');
+    const generationStatus = document.querySelector('#generation-status');
+    let generationPoller = null;
     const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[char]));
     const value = (item, key) => escapeHtml(item[key] || '');
     const colourValue = (item) => escapeHtml(item.colourway?.palette_label || '');
@@ -78,6 +96,48 @@
       const response = await fetch('/api/summary');
       const data = await response.json();
       summary.innerHTML = `<strong>${data.total}</strong> catalogue records · ${data.states.map((state) => `${state.approval_state}/${state.image_state}: ${state.count}`).join(' · ')}`;
+    }
+    function showGenerationStatus(job) {
+      const progress = `${job.completed_count}/${job.requested_count}`;
+      if (job.status === 'QUEUED' || job.status === 'RUNNING') {
+        generationStatus.innerHTML = `<strong>${job.status}</strong> · ${progress} complete`;
+      } else if (job.status === 'SUCCEEDED') {
+        generationStatus.innerHTML = `<strong>Complete</strong> · ${progress} processed. Refreshing catalogue…`;
+      } else {
+        generationStatus.innerHTML = `<strong>Failed</strong> · ${progress} processed. ${escapeHtml(job.output.split('\\n').filter(Boolean).at(-1) || 'Check the server log.')}`;
+      }
+    }
+    async function pollGeneration(jobId) {
+      const response = await fetch(`/api/generation/${encodeURIComponent(jobId)}`);
+      if (!response.ok) {
+        generationStatus.textContent = 'Unable to read generation status.';
+        return;
+      }
+      const job = await response.json();
+      showGenerationStatus(job);
+      await loadSummary();
+      if (job.status === 'QUEUED' || job.status === 'RUNNING') {
+        generationPoller = window.setTimeout(() => pollGeneration(jobId), 2000);
+      } else {
+        await loadItems();
+      }
+    }
+    async function startGeneration(event) {
+      event.preventDefault();
+      const count = Number(generationForm.elements.count.value);
+      if (!Number.isInteger(count) || count < 1 || count > 100) {
+        generationStatus.textContent = 'Enter a whole number from 1 to 100.';
+        return;
+      }
+      if (generationPoller) window.clearTimeout(generationPoller);
+      generationStatus.textContent = 'Starting background generation…';
+      const response = await fetch('/api/generation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count }) });
+      const data = await response.json();
+      if (!response.ok) {
+        generationStatus.textContent = data.detail || 'Unable to start generation.';
+        return;
+      }
+      await pollGeneration(data.job_id);
     }
     function imageUrl(code, view) { return `/api/items/${encodeURIComponent(code)}/images/${view}`; }
     function card(item) {
@@ -103,6 +163,10 @@
     }
     form.addEventListener('submit', (event) => { event.preventDefault(); loadItems(); });
     document.querySelector('#clear').addEventListener('click', () => { form.reset(); loadItems(); });
+    if (window.WEARO_CATALOGUE_GENERATION_ENABLED) {
+      generationPanel.hidden = false;
+      generationForm.addEventListener('submit', startGeneration);
+    }
     Promise.all([loadOptions(), loadSummary(), loadItems()]);
   </script>
 </body>

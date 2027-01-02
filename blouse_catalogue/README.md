@@ -55,6 +55,16 @@ ssh -N -L 8791:127.0.0.1:8791 deploy@YOUR_PRODUCTION_HOST
 
 Then browse `http://127.0.0.1:8791`. Do not bind this temporary service to `0.0.0.0` or expose its port through a public load balancer. The read-only mode hides mutation controls and rejects approval, regeneration, deletion, and clear requests server-side.
 
+To allow image generation from the UI while keeping approval, regeneration, deletion, and clear actions disabled, start it with `--allow-generation` in the background:
+
+```bash
+nohup env UV_CACHE_DIR=.uv-cache uv run python -m blouse_catalogue.review_server \
+  --host 127.0.0.1 --port 8791 --read-only --allow-generation \
+  > /tmp/wearo-catalogue-review.log 2>&1 &
+```
+
+The UI accepts a count from 1 to 100. Clicking **Generate images** starts `generate_images` as a background job; the next pending rows are claimed from the database, and the UI polls progress. Only one generation job can run at a time. Check the log with `tail -f /tmp/wearo-catalogue-review.log`.
+
 To remove all catalogue metadata and referenced images:
 
 ```bash
